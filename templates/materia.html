@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/mis-examenes">← Mis exámenes</a></p>
+<h1>{{ materia.nombre }}</h1>
+{% if materia.descripcion %}<p>{{ materia.descripcion }}</p>{% endif %}
+
+<h2>Modo examen</h2>
+<div class="card">
+<p>Banco aprobado disponible: <strong>{{ available }}</strong> pregunta(s).</p>
+<p>El examen trae <strong>{{ materia.exam_preguntas }} preguntas</strong> en <strong>{{ materia.exam_minutos }} minutos</strong>, elegidas al azar sin repetir.
+{% if available < materia.exam_preguntas %}<span class="badge">Aviso: por ahora el banco aprobado tiene menos de {{ materia.exam_preguntas }}, así que el examen usará las {{ available }} disponibles.</span>{% endif %}</p>
+<p class="muted">Puedes responder, cambiar, desmarcar y marcar preguntas para revisar. Al acabarse el tiempo se entrega solo. La retroalimentación llega al final, en resultados.</p>
+<form method="post" action="/materia/{{ materia.id }}/examen/iniciar">
+<button {% if not available %}disabled{% endif %}>Iniciar modo examen</button>
+</form>
+</div>
+
+<h2>Modo práctica</h2>
+<div class="card">
+<p class="muted">Elige uno o varios temas. Misma mecánica que el examen; la retroalimentación llega al final, en resultados.</p>
+<form method="post" action="/materia/{{ materia.id }}/practica/iniciar" id="practica-form">
+{% for row in chapter_rows %}
+<fieldset style="border:1px solid #E5E5E8;border-radius:9px;margin:10px 0">
+<legend><strong>{{ row.chapter.module.code }} · {{ row.chapter.label }}</strong> ({{ row.count }} aprobada(s))</legend>
+<label style="font-weight:400"><input type="checkbox" class="capitulo-check" data-capitulo="{{ row.chapter.id }}">
+Marcar todo el capítulo</label>
+{% for trow in row.topic_rows %}
+<label style="font-weight:400"><input type="checkbox" name="tema_ids" value="{{ trow.topic.id }}"
+  class="tema-check" data-capitulo="{{ row.chapter.id }}" {% if not trow.count %}disabled{% endif %}>
+{{ trow.topic.name }} ({{ trow.count }} aprobada(s))</label>
+{% else %}
+<p class="muted">Este capítulo aún no tiene temas.</p>
+{% endfor %}
+</fieldset>
+{% else %}
+<p class="muted">Esta materia aún no tiene capítulos.</p>
+{% endfor %}
+<div class="grid">
+<label>Número de preguntas<input name="cantidad" type="number" min="1" value="5" required></label>
+<label>Tiempo<select name="tiempo" id="tiempo-select">
+<option value="ilimitado">Ilimitado</option>
+<option value="cuenta">Cuenta regresiva</option>
+</select></label>
+<label>Minutos (solo cuenta regresiva)<input name="minutos" type="number" min="1" max="600" value="30"></label>
+</div>
+<button>Iniciar práctica</button>
+</form>
+</div>
+<script>
+// Marcar capítulo completo marca sus temas (y viceversa al desmarcar).
+document.querySelectorAll('.capitulo-check').forEach(function (box) {
+  box.addEventListener('change', function () {
+    document.querySelectorAll('.tema-check[data-capitulo="' +
+      box.getAttribute('data-capitulo') + '"]').forEach(function (tema) {
+      if (!tema.disabled) tema.checked = box.checked;
+    });
+  });
+});
+</script>
+{% endblock %}

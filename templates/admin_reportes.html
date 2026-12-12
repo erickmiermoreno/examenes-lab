@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin">← Administrador</a></p>
+<h1>Reportes de error</h1>
+<p class="muted">Pendientes primero. Edita la pregunta si hace falta y marca el reporte como atendido.</p>
+<div class="card">
+{% if reportes %}
+<table><tr><th>Fecha</th><th>Alumno</th><th>Pregunta</th><th>Comentario</th><th>Estado</th><th>Acciones</th></tr>
+{% for r in reportes %}
+<tr><td>{{ r.created_at|fecha_hora }}</td>
+<td>{{ r.user.name }}{% if r.user.email %}<br><span class="muted">{{ r.user.email }}</span>{% endif %}</td>
+<td>{{ r.snap_title }}{% if not r.question_id %}<br><span class="muted">(pregunta eliminada del banco)</span>{% endif %}</td>
+<td>{{ r.comentario or '—' }}</td>
+<td>{% if r.estado == 'pendiente' %}<span class="badge">Pendiente</span>{% else %}<span class="badge ok">Atendido</span>{% endif %}</td>
+<td>{% if r.question_id %}<a href="/admin/preguntas/{{ r.question_id }}/editar">Editar pregunta</a>{% endif %}
+{% if r.estado == 'pendiente' %}
+<form method="post" action="/admin/reportes/{{ r.id }}/atender" class="inline"><button class="secondary">Marcar atendido</button></form>
+{% endif %}</td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">Todavía no hay reportes.</p>{% endif %}
+</div>
+{% endblock %}

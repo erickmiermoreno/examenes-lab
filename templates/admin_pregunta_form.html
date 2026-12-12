@@ -5,7 +5,7 @@
 <p class="muted">Escribe las fórmulas en LaTeX entre <code>$...$</code> o <code>$$...$$</code>; se renderizan con KaTeX en la vista previa y para el alumno. El HTML que escribas no se ejecuta: se muestra como texto.</p>
 
 <div class="card">
-<form method="post" action="{% if question %}/admin/preguntas/{{ question.id }}/editar{% else %}/admin/preguntas{% endif %}">
+<form method="post" enctype="multipart/form-data" action="{% if question %}/admin/preguntas/{{ question.id }}/editar{% else %}/admin/preguntas{% endif %}">
 <label>Título<input name="title" required value="{{ question.title if question else '' }}"></label>
 <label>Enunciado<textarea name="stem" id="f-stem" rows="5" required>{{ question.stem if question else '' }}</textarea></label>
 <div class="grid">
@@ -20,10 +20,12 @@
 </div>
 <label>Solución<textarea name="solution" id="f-solution" rows="5" required>{{ question.solution if question else '' }}</textarea></label>
 <div class="grid">
+<label>Materia<select name="materia_id" required><option value="">— elegir —</option>
+{% for m in materias %}<option value="{{ m.id }}" {% if question and question.materia_id == m.id %}selected{% endif %}>{{ m.nombre }}</option>{% endfor %}</select></label>
 <label>Módulo<select name="module_id" required><option value="">— elegir —</option>
-{% for m in modules %}<option value="{{ m.id }}" {% if question and question.module_id == m.id %}selected{% endif %}>{{ m.label }}</option>{% endfor %}</select></label>
+{% for m in modules %}<option value="{{ m.id }}" {% if question and question.module_id == m.id %}selected{% endif %}>{{ m.materia.nombre }} · {{ m.label }}</option>{% endfor %}</select></label>
 <label>Capítulo<select name="chapter_id" required><option value="">— elegir —</option>
-{% for c in chapters %}<option value="{{ c.id }}" {% if question and question.chapter_id == c.id %}selected{% endif %}>{{ c.module.code }} · {{ c.label }}</option>{% endfor %}</select></label>
+{% for c in chapters %}<option value="{{ c.id }}" {% if question and question.chapter_id == c.id %}selected{% endif %}>{{ c.module.materia.nombre }} · {{ c.module.code }} · {{ c.label }}</option>{% endfor %}</select></label>
 <label>Tema existente<select name="topic_id"><option value="">— elegir o escribir nuevo abajo —</option>
 {% for t in topics %}<option value="{{ t.id }}" {% if question and question.topic_id == t.id %}selected{% endif %}>{{ t.name }} ({{ t.chapter.code }})</option>{% endfor %}</select></label>
 <label>…o tema nuevo (se crea en el capítulo)<input name="topic_new" placeholder="Nombre del tema nuevo"></label>
@@ -38,9 +40,22 @@
 <option value="dificil" {% if question and question.difficulty == 'dificil' %}selected{% endif %}>Difícil</option>
 </select></label>
 <label>Estado<select name="status">
-<option value="borrador" {% if not question or question.status == 'borrador' %}selected{% endif %}>Borrador (solo admin)</option>
-<option value="publicada" {% if question and question.status == 'publicada' %}selected{% endif %}>Publicada (entra a simulados y prácticas)</option>
+<option value="pendiente" {% if not question or question.status == 'pendiente' %}selected{% endif %}>Pendiente (revisar antes de aprobar)</option>
+<option value="aprobada" {% if question and question.status == 'aprobada' %}selected{% endif %}>Aprobada (entra a examen y práctica)</option>
 </select></label>
+</div>
+<h3>Imágenes (opcionales, PNG/JPEG/GIF/WebP, máx. 5 MB cada una)</h3>
+{% set slots = [('enunciado','Enunciado'),('opcion_a','Opción A'),('opcion_b','Opción B'),('opcion_c','Opción C'),('opcion_d','Opción D'),('opcion_e','Opción E'),('solucion','Solución')] %}
+<div class="grid">
+{% for slot, label in slots %}
+<div>
+<label>Imagen de {{ label }}<input type="file" name="imagen_{{ slot }}" accept="image/png,image/jpeg,image/gif,image/webp"></label>
+{% if question and slot in question.image_slots() %}
+<img class="qimg" src="/pregunta/{{ question.id }}/imagen/{{ slot }}" alt="Imagen actual de {{ label }}">
+<label style="font-weight:400"><input type="checkbox" name="quitar_{{ slot }}" value="1"> Quitar imagen actual</label>
+{% endif %}
+</div>
+{% endfor %}
 </div>
 <button>{% if question %}Guardar cambios{% else %}Crear pregunta{% endif %}</button>
 </form>

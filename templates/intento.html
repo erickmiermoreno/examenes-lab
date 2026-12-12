@@ -4,7 +4,7 @@
 <p class="muted">{{ attempt.filter_label }} · Inicio: {{ attempt.started_at|fecha_hora }} (hora de México)
 {% if attempt.expires_at %} · Vence: {{ attempt.expires_at|fecha_hora }}{% endif %}</p>
 
-{% if attempt.kind == 'simulado' and expires_ms %}
+{% if expires_ms %}
 <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
 <span>Tiempo restante</span>
 <span class="timer" id="timer" data-expires-ms="{{ expires_ms }}">--:--</span>
@@ -17,7 +17,7 @@
 <input type="hidden" name="confirm" value="0" id="confirm-field">
 
 <div class="card">
-<p style="margin-top:0"><strong>Resumen:</strong> {{ total - blanks }} contestada(s) · {{ blanks }} en blanco o sin comprobar · {{ flagged }} marcada(s).
+<p style="margin-top:0"><strong>Resumen:</strong> {{ total - blanks }} contestada(s) · {{ blanks }} en blanco · {{ flagged }} marcada(s).
 <span class="muted">Toca un número para ir a esa pregunta (tu respuesta actual se guarda).</span></p>
 <div class="summary-grid">
 {% for r in rows %}
@@ -33,46 +33,34 @@
 <p class="muted" style="margin-top:0">Pregunta {{ pos }} de {{ total }} · {{ current.snap_module }} · {{ current.snap_chapter }} · {{ current.snap_topic }}</p>
 <h2 style="border:0">{{ current.snap_title }}</h2>
 <div>{{ current.snap_stem }}</div>
+{% if 'enunciado' in current_images %}<img class="qimg" src="/intento-pregunta/{{ current.id }}/imagen/enunciado" alt="Imagen del enunciado">{% endif %}
 
-{% set locked = attempt.kind == 'practica' and current.checked_at %}
 {% for letter, text in current.options() %}
-<label class="option {% if locked and letter == current.snap_answer_key %}correct{% elif locked and letter == current.selected_answer %}incorrect{% endif %}">
+<label class="option">
 <input type="radio" name="respuesta" value="{{ letter }}"
-  {% if current.selected_answer == letter %}checked{% endif %}
-  {% if locked %}disabled{% endif %}>
+  {% if current.selected_answer == letter %}checked{% endif %}>
 <strong>{{ letter }}.</strong> {{ text }}
+{% set slot = 'opcion_' + letter|lower %}
+{% if slot in current_images %}<img class="qimg" src="/intento-pregunta/{{ current.id }}/imagen/{{ slot }}" alt="Imagen de la opción {{ letter }}">{% endif %}
 </label>
 {% endfor %}
 <label class="option">
 <input type="radio" name="respuesta" value=""
-  {% if not current.selected_answer %}checked{% endif %}
-  {% if locked %}disabled{% endif %}>
-Dejar en blanco
+  {% if not current.selected_answer %}checked{% endif %}>
+Desmarcar la respuesta (dejar en blanco)
 </label>
 
 <label style="font-weight:400"><input type="checkbox" name="marcada" value="1"
-  {% if current.flagged %}checked{% endif %} {% if locked %}disabled{% endif %}>
+  {% if current.flagged %}checked{% endif %}>
 Marcar para revisar (flag)</label>
-
-{% if locked %}
-<div class="feedback {% if current.is_correct %}ok{% else %}bad{% endif %}">
-{% if current.is_correct %}<strong>Correcta.</strong>{% else %}<strong>Incorrecta.</strong> Tu respuesta: {{ current.selected_answer }} · Respuesta correcta: {{ current.snap_answer_key }}.{% endif %}
-</div>
-<h3>Solución</h3>
-<div>{{ current.snap_solution }}</div>
-<p class="muted">En práctica, al comprobar la respuesta queda bloqueada.</p>
-{% endif %}
 
 <div class="nav-row">
 {% if pos > 1 %}<button type="submit" name="accion" value="anterior" class="secondary">← Anterior</button>{% endif %}
 <button type="submit" name="accion" value="guardar" class="secondary">Guardar</button>
-{% if attempt.kind == 'practica' and not locked %}
-<button type="submit" name="accion" value="comprobar">Comprobar respuesta</button>
-{% endif %}
 {% if pos < total %}<button type="submit" name="accion" value="siguiente" class="secondary">Siguiente →</button>{% endif %}
 <button type="submit" name="accion" value="entregar" id="entregar-btn"
   data-blanks="{{ blanks }}" data-flagged="{{ flagged }}">
-{% if attempt.kind == 'simulado' %}Entregar simulado{% else %}Terminar práctica{% endif %}</button>
+{% if attempt.kind == 'simulado' %}Entregar examen{% else %}Terminar práctica{% endif %}</button>
 </div>
 </div>
 </form>
@@ -88,18 +76,22 @@ Marcar para revisar (flag)</label>
   var btn = document.getElementById('entregar-btn');
   if (btn && form) {
     btn.addEventListener('click', function (ev) {
+      // La respuesta actual aún no se guarda: si está desmarcada cuenta
+      // como blanco aunque el resumen diga otra cosa; el servidor pide
+      // confirmación de todos modos si hace falta.
       var blanks = parseInt(btn.getAttribute('data-blanks') || '0', 10);
       var flagged = parseInt(btn.getAttribute('data-flagged') || '0', 10);
       if (blanks > 0 || flagged > 0) {
-        var msg = 'Vas a entregar con ' + blanks + ' pregunta(s) en blanco o sin comprobar y ' +
+        var msg = 'Vas a entregar con ' + blanks + ' pregunta(s) en blanco y ' +
                   flagged + ' marcada(s). ¿Entregar de todos modos?';
         if (!window.confirm(msg)) { ev.preventDefault(); return; }
         document.getElementById('confirm-field').value = '1';
       }
     });
   }
-  // Temporizador del simulado: cuenta regresiva y auto-entrega al llegar
-  // a cero (el servidor también entrega solo si se consulta vencido).
+  // Temporizador (examen o práctica con cuenta regresiva): auto-entrega
+  // al llegar a cero guardando la respuesta actual; el servidor también
+  // entrega solo si se consulta vencido.
   var timer = document.getElementById('timer');
   if (timer && form) {
     var expires = parseInt(timer.getAttribute('data-expires-ms'), 10);

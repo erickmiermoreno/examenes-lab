@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin/alumnos">← Alumnos</a></p>
+<h1>{{ user.name }}</h1>
+<p class="muted">{{ user.email or 'sin correo' }} · {{ user.phone or 'sin celular' }} ·
+{% if user.is_owner %}Dueño{% elif user.is_admin %}Administrador{% else %}Alumno{% endif %}
+{% if user.central_id %} · {{ user.central_id }}{% endif %}</p>
+
+<h2>Materias habilitadas</h2>
+<div class="card">
+{% if user.is_admin_effective %}<p class="muted">Es administrador: tiene acceso a todas las materias sin habilitarlas aquí.</p>{% endif %}
+<form method="post" action="/admin/alumnos/{{ user.id }}">
+{% for m in materias %}
+<label style="font-weight:400"><input type="checkbox" name="materia_ids" value="{{ m.id }}"
+  {% if m.id in habilitadas %}checked{% endif %}>
+{{ m.nombre }}{% if not m.activa %} <span class="badge">inactiva</span>{% endif %}</label>
+{% else %}
+<p class="muted">Todavía no hay materias.</p>
+{% endfor %}
+<button>Guardar materias</button>
+</form>
+</div>
+
+<h2>Historial de intentos</h2>
+<div class="card">
+{% if attempts %}
+<table><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th>Estado</th><th>Resultado</th><th></th></tr>
+{% for a in attempts %}
+<tr><td>{{ a.started_at|fecha_hora }}</td><td>{{ a.kind_label }}</td><td>{{ a.filter_label }}</td>
+<td>{% if a.status == 'entregado' %}<span class="badge ok">Entregado</span>{% else %}<span class="badge">En curso</span>{% endif %}</td>
+<td>{% if a.status == 'entregado' %}{{ a.correct_count }}/{{ a.total_questions }} · {{ a.score_percent }}%{% else %}—{% endif %}</td>
+<td>{% if a.status == 'entregado' %}<a href="/admin/intentos/{{ a.id }}">Resultados</a>{% endif %}</td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">Todavía no tiene intentos.</p>{% endif %}
+</div>
+
+<h2>Reportes de error que ha hecho</h2>
+<div class="card">
+{% if reportes %}
+<table><tr><th>Fecha</th><th>Pregunta</th><th>Comentario</th><th>Estado</th></tr>
+{% for r in reportes %}
+<tr><td>{{ r.created_at|fecha_hora }}</td><td>{{ r.snap_title }}</td>
+<td>{{ r.comentario or '—' }}</td>
+<td>{% if r.estado == 'pendiente' %}<span class="badge">Pendiente</span>{% else %}<span class="badge ok">Atendido</span>{% endif %}</td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">No ha reportado errores.</p>{% endif %}
+</div>
+{% endblock %}

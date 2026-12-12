@@ -7,19 +7,22 @@
 <p><code>{{ columns|join(',') }}</code></p>
 <ul>
 <li><code>clave</code>: una letra de la A a la E.</li>
-<li><code>modulo</code> y <code>capitulo</code>: códigos del catálogo (p. ej. <code>M1</code>, <code>C1</code>); deben existir.</li>
+<li><code>modulo</code> y <code>capitulo</code>: códigos del catálogo <strong>de la materia elegida</strong> (p. ej. <code>M1</code>, <code>C1</code>); deben existir en esa materia.</li>
 <li><code>tema</code>: si no existe en ese capítulo, se crea.</li>
 <li>Las fórmulas van en LaTeX entre <code>$...$</code> o <code>$$...$$</code>.</li>
+<li>El CSV no lleva imágenes: se agregan después, editando cada pregunta.</li>
 <li>Sin tope de filas (archivo de hasta 25 MB): caben los 461 reactivos de la matriz en un solo CSV.</li>
-<li>Duplicados por título+enunciado normalizados (contra el banco y dentro del archivo) se saltan y se reportan.</li>
+<li>Duplicados por título+enunciado normalizados dentro de la materia (contra el banco y dentro del archivo) se saltan y se reportan.</li>
 <li>Los errores son por fila: una fila mala no frena la importación de las demás.</li>
 </ul>
 <p><a href="/admin/importar/plantilla.csv">Descargar plantilla CSV (solo encabezados)</a></p>
 <form method="post" enctype="multipart/form-data">
+<label>Materia destino<select name="materia_id" required><option value="">— elegir materia —</option>
+{% for m in materias %}<option value="{{ m.id }}">{{ m.nombre }}</option>{% endfor %}</select></label>
 <label>Archivo CSV<input type="file" name="archivo" accept=".csv" required></label>
 <label>Estado destino<select name="estado">
-<option value="borrador">Borrador (revisar antes de publicar)</option>
-<option value="publicada">Publicada (entra de inmediato a simulados y prácticas)</option>
+<option value="pendiente">Pendiente (revisar y aprobar después)</option>
+<option value="aprobada">Aprobada (entra de inmediato a examen y práctica)</option>
 </select></label>
 <button>Importar</button>
 </form>
@@ -31,7 +34,7 @@
 {% if report.error %}
 <p class="flash error">{{ report.error }}</p>
 {% else %}
-<p><strong>{{ report.importadas }}</strong> importada(s) como {{ report.estado }} ·
+<p><strong>{{ report.importadas }}</strong> importada(s) a {{ report.materia }} como {{ report.estado }} ·
 <strong>{{ report.duplicadas|length }}</strong> duplicada(s) ·
 <strong>{{ report.errores|length }}</strong> error(es).</p>
 {% if report.duplicadas %}

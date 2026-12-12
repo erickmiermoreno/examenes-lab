@@ -1,4 +1,5 @@
-"""Carga los catálogos oficiales FM y las preguntas semilla en Exámenes.
+"""Carga la materia Exam FM, sus catálogos oficiales y las preguntas
+semilla en Exámenes.
 
 Uso:  python seed.py
 Se puede correr varias veces: es idempotente (actualiza catálogos por
@@ -9,8 +10,9 @@ Los catálogos (módulos, capítulos, outcomes, skills) son datos reales del
 syllabus FM y NO se marcan como prueba. Las preguntas semilla de
 seed_data.QUESTIONS son las 12 reales del CSV de ejemplo del repo
 original, pero en esta app se marcan is_test_data=True (datos semilla de
-prueba) y quedan publicadas para poder probar el simulador de inmediato;
-el admin puede despublicarlas o eliminarlas cuando cargue el banco real.
+prueba) y quedan aprobadas en Exam FM para poder probar el examen de
+inmediato; el admin puede desaprobarlas o eliminarlas cuando cargue el
+banco real.
 
 También crea, si falta, la cuenta local del dueño (ADMIN_EMAIL). El
 alumno de prueba solo se crea con SEED_TEST_STUDENT=1 (nunca en
@@ -20,9 +22,15 @@ import os
 
 import seed_data
 from app import (
-    Base, Chapter, Module, Outcome, Question, Session, Skill, Topic, User,
-    engine, get_or_create_topic, normalize_text,
+    Base, Chapter, Materia, Module, Outcome, Question, Session, Skill,
+    Topic, User, UserMateria, engine, get_or_create_topic, normalize_text,
 )
+
+MATERIA_NOMBRE = "Exam FM (SOA)"
+MATERIA_DESCRIPCION = ("Matemáticas financieras del examen FM de la SOA: "
+                       "valor del dinero, anualidades, amortización, "
+                       "bonos, tasas spot/forward, duración, convexidad "
+                       "e inmunización.")
 
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "erick.mier.moreno@gmail.com")
 ADMIN_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD", "Admin123")
@@ -45,11 +53,24 @@ def seed_all(session=None):
                   "temas": 0, "preguntas_nuevas": 0,
                   "preguntas_existentes": 0}
 
+        materia = s.query(Materia).filter(
+            Materia.nombre == MATERIA_NOMBRE).first()
+        if materia is None:
+            materia = Materia(nombre=MATERIA_NOMBRE,
+                              descripcion=MATERIA_DESCRIPCION, activa=True,
+                              exam_preguntas=30, exam_minutos=150, sort=1)
+            s.add(materia)
+            s.flush()
+            counts["materia_creada"] = True
+
         modules = {}
         for i, (code, title) in enumerate(seed_data.MODULES, start=1):
-            module = s.query(Module).filter(Module.code == code).first()
+            module = s.query(Module).filter(
+                Module.materia_id == materia.id,
+                Module.code == code).first()
             if module is None:
-                module = Module(code=code, title=title, sort=i)
+                module = Module(materia_id=materia.id, code=code,
+                                title=title, sort=i)
                 s.add(module)
                 s.flush()
             else:
@@ -115,7 +136,8 @@ def seed_all(session=None):
             counts["skills"] += 1
 
         existing = {(normalize_text(q.title), normalize_text(q.stem))
-                    for q in s.query(Question).all()}
+                    for q in s.query(Question).filter(
+                        Question.materia_id == materia.id).all()}
         for data in seed_data.QUESTIONS:
             key = (normalize_text(data["titulo"]),
                    normalize_text(data["enunciado"]))
@@ -134,9 +156,9 @@ def seed_all(session=None):
                 option_c=data["opcion_c"], option_d=data["opcion_d"],
                 option_e=data["opcion_e"],
                 answer_key=data["clave"].strip().upper(),
-                solution=data["solucion"], module_id=module.id,
-                chapter_id=chapter.id, topic_id=topic.id,
-                status="publicada", is_test_data=True))
+                solution=data["solucion"], materia_id=materia.id,
+                module_id=module.id, chapter_id=chapter.id,
+                topic_id=topic.id, status="aprobada", is_test_data=True))
             existing.add(key)
             counts["preguntas_nuevas"] += 1
 
@@ -148,13 +170,21 @@ def seed_all(session=None):
             s.add(admin)
             counts["admin_creado"] = True
         name, email, phone, pw = STUDENT
-        if (os.environ.get("SEED_TEST_STUDENT") == "1"
-                and s.query(User).filter(User.email == email).first() is None):
-            student = User(name=name, email=email, phone=phone,
-                           is_test_data=True)
-            student.set_password(pw)
-            s.add(student)
-            counts["alumno_prueba_creado"] = True
+        if os.environ.get("SEED_TEST_STUDENT") == "1":
+            student = s.query(User).filter(User.email == email).first()
+            if student is None:
+                student = User(name=name, email=email, phone=phone,
+                               is_test_data=True)
+                student.set_password(pw)
+                s.add(student)
+                s.flush()
+                counts["alumno_prueba_creado"] = True
+            # El alumno de prueba entra a Exam FM:
+            if s.query(UserMateria).filter(
+                    UserMateria.user_id == student.id,
+                    UserMateria.materia_id == materia.id).first() is None:
+                s.add(UserMateria(user_id=student.id,
+                                  materia_id=materia.id))
 
         s.commit()
         return counts
@@ -168,7 +198,7 @@ def main():
     print("Catálogos: {modulos} módulos, {capitulos} capítulos, "
           "{outcomes} outcomes, {skills} skills.".format(**counts))
     print("Preguntas semilla: {preguntas_nuevas} nueva(s), "
-          "{preguntas_existentes} ya existía(n) (publicadas, "
+          "{preguntas_existentes} ya existía(n) (aprobadas en Exam FM, "
           "is_test_data=True).".format(**counts))
     if counts.get("admin_creado"):
         print(f"Admin creado: {ADMIN_EMAIL} / contraseña inicial: "

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin">← Administrador</a></p>
+<h1>Editar materia</h1>
+<div class="card">
+<form method="post" action="/admin/materias/{{ materia.id }}/editar">
+<div class="grid">
+<label>Nombre<input name="nombre" required value="{{ materia.nombre }}"></label>
+<label>Orden<input name="sort" type="number" value="{{ materia.sort }}"></label>
+<label>Preguntas del modo examen<input name="exam_preguntas" type="number" min="1" max="200" value="{{ materia.exam_preguntas }}" required></label>
+<label>Minutos del modo examen<input name="exam_minutos" type="number" min="1" max="600" value="{{ materia.exam_minutos }}" required></label>
+</div>
+<label>Descripción<textarea name="descripcion" rows="2">{{ materia.descripcion }}</textarea></label>
+<label style="font-weight:400"><input type="checkbox" name="activa" value="1" {% if materia.activa %}checked{% endif %}>
+Activa (visible para los alumnos; inactiva solo la ven los administradores)</label>
+<button>Guardar cambios</button>
+</form>
+</div>
+{% endblock %}

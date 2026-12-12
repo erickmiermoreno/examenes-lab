@@ -2,21 +2,51 @@
 {% block content %}
 <p><a href="/admin">← Administrador</a></p>
 <h1>Catálogos</h1>
-<p class="muted">Módulos, capítulos, outcomes y skills vienen del catálogo oficial FM (seed). Los temas se crean al importar CSV o al crear/editar preguntas.</p>
+<p class="muted">Cada materia tiene sus módulos, capítulos y temas. Outcomes y skills vienen del catálogo oficial FM (seed) y son opcionales. Los temas también se crean al importar CSV o al crear/editar preguntas.</p>
+
+<h2>Crear clasificación</h2>
+<div class="card">
+<form method="post" action="/admin/catalogos/modulos">
+<div class="grid">
+<label>Materia<select name="materia_id" required><option value="">— elegir —</option>
+{% for m in materias %}<option value="{{ m.id }}">{{ m.nombre }}</option>{% endfor %}</select></label>
+<label>Código del módulo<input name="code" required placeholder="M1"></label>
+<label>Título del módulo<input name="title" required></label>
+</div>
+<button>Crear módulo</button>
+</form>
+<form method="post" action="/admin/catalogos/capitulos">
+<div class="grid">
+<label>Módulo<select name="module_id" required><option value="">— elegir —</option>
+{% for m in modules %}<option value="{{ m.id }}">{{ m.materia.nombre }} · {{ m.label }}</option>{% endfor %}</select></label>
+<label>Código del capítulo<input name="code" required placeholder="C1"></label>
+<label>Título del capítulo<input name="title" required></label>
+</div>
+<button>Crear capítulo</button>
+</form>
+<form method="post" action="/admin/catalogos/temas">
+<div class="grid">
+<label>Capítulo<select name="chapter_id" required><option value="">— elegir —</option>
+{% for c in chapters %}<option value="{{ c.id }}">{{ c.module.materia.nombre }} · {{ c.module.code }} · {{ c.label }}</option>{% endfor %}</select></label>
+<label>Nombre del tema<input name="name" required></label>
+</div>
+<button>Crear tema</button>
+</form>
+</div>
 
 <h2>Módulos</h2>
-<div class="card"><table><tr><th>Código</th><th>Título</th><th>Preguntas</th><th>Publicadas</th></tr>
-{% for r in module_rows %}<tr><td>{{ r.row.code }}</td><td>{{ r.row.title }}</td><td>{{ r.total }}</td><td>{{ r.publicadas }}</td></tr>{% endfor %}
+<div class="card"><table><tr><th>Materia</th><th>Código</th><th>Título</th><th>Preguntas</th><th>Aprobadas</th></tr>
+{% for r in module_rows %}<tr><td>{{ r.row.materia.nombre }}</td><td>{{ r.row.code }}</td><td>{{ r.row.title }}</td><td>{{ r.total }}</td><td>{{ r.aprobadas }}</td></tr>{% endfor %}
 </table></div>
 
 <h2>Capítulos</h2>
-<div class="card"><table><tr><th>Módulo</th><th>Código</th><th>Título</th><th>Preguntas</th><th>Publicadas</th></tr>
-{% for r in chapter_rows %}<tr><td>{{ r.row.module.code }}</td><td>{{ r.row.code }}</td><td>{{ r.row.title }}</td><td>{{ r.total }}</td><td>{{ r.publicadas }}</td></tr>{% endfor %}
+<div class="card"><table><tr><th>Materia · Módulo</th><th>Código</th><th>Título</th><th>Preguntas</th><th>Aprobadas</th></tr>
+{% for r in chapter_rows %}<tr><td>{{ r.row.module.materia.nombre }} · {{ r.row.module.code }}</td><td>{{ r.row.code }}</td><td>{{ r.row.title }}</td><td>{{ r.total }}</td><td>{{ r.aprobadas }}</td></tr>{% endfor %}
 </table></div>
 
 <h2>Temas</h2>
-<div class="card">{% if topic_rows %}<table><tr><th>Capítulo</th><th>Tema</th><th>Preguntas</th><th>Publicadas</th></tr>
-{% for r in topic_rows %}<tr><td>{{ r.row.chapter.module.code }} · {{ r.row.chapter.code }}</td><td>{{ r.row.name }}</td><td>{{ r.total }}</td><td>{{ r.publicadas }}</td></tr>{% endfor %}
+<div class="card">{% if topic_rows %}<table><tr><th>Materia · Capítulo</th><th>Tema</th><th>Preguntas</th><th>Aprobadas</th></tr>
+{% for r in topic_rows %}<tr><td>{{ r.row.chapter.module.materia.nombre }} · {{ r.row.chapter.module.code }} · {{ r.row.chapter.code }}</td><td>{{ r.row.name }}</td><td>{{ r.total }}</td><td>{{ r.aprobadas }}</td></tr>{% endfor %}
 </table>{% else %}<p class="muted">Todavía no hay temas.</p>{% endif %}</div>
 
 <h2>Outcomes (objetivos oficiales)</h2>

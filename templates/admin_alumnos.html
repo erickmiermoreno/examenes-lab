@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin">← Administrador</a></p>
+<h1>Alumnos</h1>
+<div class="card">
+{% if rows %}
+<table><tr><th>Nombre</th><th>Correo</th><th>Celular</th><th>Rol</th><th>Materias habilitadas</th><th>Intentos</th><th>Promedio</th><th></th></tr>
+{% for row in rows %}
+<tr><td>{{ row.user.name }}{% if row.user.is_test_data %} <span class="badge">prueba</span>{% endif %}</td>
+<td>{{ row.user.email or '—' }}</td><td>{{ row.user.phone or '—' }}</td>
+<td>{% if row.user.is_owner %}<span class="badge ok">Dueño</span>{% elif row.user.is_admin %}<span class="badge ok">Administrador</span>{% else %}Alumno{% endif %}</td>
+<td>{% if row.user.is_admin_effective %}<span class="muted">todas (admin)</span>{% elif row.materias %}{{ row.materias|map(attribute='nombre')|join(', ') }}{% else %}<span class="muted">ninguna</span>{% endif %}</td>
+<td>{{ row.intentos }}</td>
+<td>{% if row.promedio is not none %}{{ row.promedio }}%{% else %}—{% endif %}</td>
+<td><a href="/admin/alumnos/{{ row.user.id }}">Detalle</a></td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">Todavía no hay usuarios locales.</p>{% endif %}
+</div>
+{% endblock %}

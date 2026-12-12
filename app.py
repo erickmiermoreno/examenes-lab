@@ -1,39 +1,55 @@
 """
 Exámenes — Laboratorio AMAT (examenes.lab.amat.mx).
 
-Simulador de exámenes SOA (piloto: Exam FM) + práctica por capítulo/tema.
-Construido en local siguiendo el molde de Academia; NO desplegado todavía.
+Plataforma de exámenes por materia (piloto: Exam FM SOA). En vivo desde
+el 2026-12-12. El alumno ve todas las materias activas; las que no tiene
+habilitadas se ven apagadas y no puede entrar. Admin/dueño acceden a
+todas.
 
 Reglas de negocio:
-- Banco de preguntas clasificadas módulo → capítulo → tema (con outcome y
-  skill opcionales). Solo las preguntas «publicadas» entran a simulados y
-  prácticas; las «borrador» solo las ve el admin.
-- Simulado FM: selección aleatoria sin reemplazo (SystemRandom) de las
-  publicadas; por defecto 30 preguntas / 150 minutos, configurable por el
-  admin en Ajustes (tabla settings). Si hay menos publicadas que las
-  configuradas, el simulado usa las que haya y avisa. El intento es
-  persistente en servidor con expires_at de servidor: al consultar o
-  actuar sobre un intento vencido se entrega automáticamente. Se puede
-  responder, cambiar, dejar en blanco y marcar (flag); entregar con
-  blancos o marcadas pide confirmación.
-- Práctica por capítulo o tema, sin temporizador, con retroalimentación
-  INMEDIATA: al comprobar una pregunta la respuesta se bloquea y se
-  muestra si fue correcta o incorrecta junto con la solución.
-- Cada intento guarda una foto (snapshot) de título/enunciado/opciones/
-  clave/solución/módulo/capítulo/tema, así los resultados sobreviven a
-  que la pregunta se edite o se elimine del banco.
+- Cada materia tiene su banco de preguntas clasificadas módulo →
+  capítulo → tema (outcome y skill opcionales, del piloto FM) y su
+  configuración de modo examen (preguntas/minutos). Los códigos de
+  módulo son únicos por materia.
+- Reactivos: entran «pendientes» (CSV o manual; el admin puede aprobar
+  directo) y solo los «aprobados» entran a examen/práctica. No hay
+  revisión entre creadores: aprueba cualquier administrador, con vista
+  previa y clasificación, individual o en lote.
+- Imágenes opcionales en enunciado, cada opción (A-E) y solución
+  (PNG/JPEG/GIF/WebP por magic bytes, máx. 5 MB), guardadas en la base.
+  El CSV no lleva imágenes.
+- Modo examen: selección aleatoria sin reemplazo (SystemRandom) de las
+  aprobadas de la materia; preguntas/minutos de la materia. Si hay
+  menos aprobadas que las configuradas, usa las que haya y avisa.
+- Modo práctica: el alumno elige uno o varios temas, número de
+  preguntas y tiempo ilimitado o cuenta regresiva. Misma mecánica que
+  el examen y retroalimentación SOLO al final (resultados).
+- El intento es persistente en servidor con expires_at de servidor
+  cuando hay temporizador: al consultar o actuar vencido se entrega
+  automáticamente. Se puede responder, cambiar, desmarcar (dejar en
+  blanco) y marcar (flag); entregar con blancos o marcadas pide
+  confirmación.
+- Cada intento guarda una foto (snapshot) de materia/título/enunciado/
+  opciones/clave/solución/clasificación e imágenes, así los resultados
+  sobreviven a que la pregunta se edite o se elimine del banco.
 - Resultados: total, correctas, % y desglose por módulo/capítulo/tema
-  con bandas Bajo <60%, Intermedio 60–<80%, Alto ≥80% y aviso de muestra
-  pequeña cuando el grupo tiene menos de 5 preguntas.
-- Las fórmulas se escriben en LaTeX entre $...$ o $$...$$ y se renderizan
-  en el navegador con KaTeX. El contenido de las preguntas NUNCA se marca
-  como HTML seguro: Jinja escapa todo y KaTeX solo interpreta el texto.
+  con bandas Bajo <60%, Intermedio 60–<80%, Alto ≥80% y aviso de
+  muestra pequeña (<5). Desde resultados el alumno puede reportar un
+  error en una pregunta; el admin los atiende en /admin/reportes.
+- Las fórmulas se escriben en LaTeX entre $...$ o $$...$$ y se
+  renderizan en el navegador con KaTeX. El contenido de las preguntas
+  NUNCA se marca como HTML seguro: Jinja escapa todo y KaTeX solo
+  interpreta el texto.
 - Importación CSV de 12 columnas (titulo,enunciado,opcion_a..opcion_e,
-  clave,solucion,modulo,capitulo,tema), sin tope de 100 filas: valida
-  fila por fila, crea temas que falten, detecta duplicados por
-  título+enunciado normalizados y reporta importadas/duplicadas/errores.
-- Todo cambio del admin (preguntas, importación, ajustes,
-  administradores) queda en la auditoría `movimientos`.
+  clave,solucion,modulo,capitulo,tema) a una materia elegida, sin tope
+  de 100 filas: valida fila por fila, crea temas que falten, detecta
+  duplicados dentro de la materia y reporta el resultado. Exportación
+  del banco a CSV con las mismas columnas.
+- Estadística por reactivo: veces que salió en intentos entregados y
+  % de acierto.
+- Todo cambio del admin (materias, catálogos, preguntas, aprobación,
+  importación, acceso a materias, reportes, administradores) queda en
+  la auditoría `movimientos`.
 - Roles: Erick (ADMIN_EMAIL) es el dueño, único que puede agregar o
   quitar administradores. El dueño entra como administrador efectivo
   aunque su is_admin local sea False.
@@ -61,8 +77,8 @@ from flask import (
     session, url_for,
 )
 from sqlalchemy import (
-    Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text,
-    UniqueConstraint, create_engine, func,
+    Boolean, Column, DateTime, Float, ForeignKey, Integer, LargeBinary,
+    String, Text, UniqueConstraint, case, create_engine, func,
 )
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -125,7 +141,13 @@ engine = create_engine(DATABASE_URL, connect_args=CONNECT_ARGS, pool_pre_ping=Tr
 Session = sessionmaker(bind=engine, autoflush=False)
 Base = declarative_base()
 
-QUESTION_STATUSES = ("borrador", "publicada")
+QUESTION_STATUSES = ("pendiente", "aprobada")
+# Valores viejos aceptados en formularios/importación (antes de 2026-12-12):
+LEGACY_STATUSES = {"borrador": "pendiente", "publicada": "aprobada"}
+IMAGE_SLOTS = ("enunciado", "opcion_a", "opcion_b", "opcion_c", "opcion_d",
+               "opcion_e", "solucion")
+IMAGE_MAX_BYTES = 5 * 1024 * 1024  # 5 MB por imagen
+REPORT_STATUSES = ("pendiente", "atendido")
 ANSWER_KEYS = ("A", "B", "C", "D", "E")
 ATTEMPT_KINDS = ("simulado", "practica")
 ATTEMPT_STATUSES = ("en_curso", "entregado")
@@ -133,7 +155,9 @@ DIFFICULTIES = ("facil", "media", "dificil")
 CSV_COLUMNS = ["titulo", "enunciado", "opcion_a", "opcion_b", "opcion_c",
                "opcion_d", "opcion_e", "clave", "solucion", "modulo",
                "capitulo", "tema"]
-# Ajustes del simulado (tabla settings); estos son los valores por defecto.
+# Valores por defecto del modo examen de una materia nueva (la tabla
+# settings ya no configura el examen: cada materia trae los suyos; si
+# settings trae valores viejos se usan como defaults de materia nueva).
 DEFAULT_SIMULADO_PREGUNTAS = 30
 DEFAULT_SIMULADO_MINUTOS = 150
 SMALL_SAMPLE = 5  # menos de 5 preguntas en un grupo = muestra pequeña
@@ -224,15 +248,53 @@ class User(Base):
         return bool(self.is_admin) or self.is_owner
 
 
+class Materia(Base):
+    """Una materia con su propio banco de preguntas y su configuración
+    de modo examen. El alumno ve todas las activas; solo entra a las
+    que tiene habilitadas (user_materias). Admin/dueño entran a todas."""
+    __tablename__ = "materias"
+    id = Column(Integer, primary_key=True)
+    nombre = Column(String(200), nullable=False)
+    descripcion = Column(Text, nullable=False, default="")
+    activa = Column(Boolean, default=True, nullable=False)
+    exam_preguntas = Column(Integer, default=DEFAULT_SIMULADO_PREGUNTAS,
+                            nullable=False)
+    exam_minutos = Column(Integer, default=DEFAULT_SIMULADO_MINUTOS,
+                          nullable=False)
+    sort = Column(Integer, default=0)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    modules = relationship("Module", back_populates="materia",
+                           order_by="Module.sort, Module.id")
+
+
+class UserMateria(Base):
+    """Materia habilitada para un alumno."""
+    __tablename__ = "user_materias"
+    __table_args__ = (UniqueConstraint("user_id", "materia_id"),)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    materia_id = Column(Integer, ForeignKey("materias.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    user = relationship("User")
+    materia = relationship("Materia")
+
+
 class Module(Base):
     __tablename__ = "modules"
+    __table_args__ = (UniqueConstraint("materia_id", "code"),)
     id = Column(Integer, primary_key=True)
-    code = Column(String(20), unique=True, nullable=False)  # M1, M2, M3
+    materia_id = Column(Integer, ForeignKey("materias.id"), nullable=False)
+    code = Column(String(20), nullable=False)  # M1, M2, M3 (único por materia)
     title = Column(String(200), nullable=False)
     sort = Column(Integer, default=0)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
+    materia = relationship("Materia", back_populates="modules")
     chapters = relationship("Chapter", back_populates="module",
                             order_by="Chapter.sort, Chapter.id")
 
@@ -317,27 +379,51 @@ class Question(Base):
     option_e = Column(Text, nullable=False)
     answer_key = Column(String(1), nullable=False)  # A..E
     solution = Column(Text, nullable=False)
+    materia_id = Column(Integer, ForeignKey("materias.id"), nullable=False)
     module_id = Column(Integer, ForeignKey("modules.id"), nullable=False)
     chapter_id = Column(Integer, ForeignKey("chapters.id"), nullable=False)
     topic_id = Column(Integer, ForeignKey("topics.id"), nullable=False)
     outcome_id = Column(Integer, ForeignKey("outcomes.id"), nullable=True)
     skill_id = Column(Integer, ForeignKey("skills.id"), nullable=True)
-    status = Column(String(20), default="borrador", nullable=False)
+    status = Column(String(20), default="pendiente", nullable=False)
     difficulty = Column(String(20), nullable=True)  # facil/media/dificil
     is_test_data = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
+    materia = relationship("Materia")
     module = relationship("Module")
     chapter = relationship("Chapter")
     topic = relationship("Topic")
     outcome = relationship("Outcome")
     skill = relationship("Skill")
+    images = relationship("QuestionImage", back_populates="question",
+                          cascade="all, delete-orphan")
+
+    def image_slots(self):
+        return {img.slot for img in self.images}
 
     def options(self):
         return [("A", self.option_a), ("B", self.option_b),
                 ("C", self.option_c), ("D", self.option_d),
                 ("E", self.option_e)]
+
+
+class QuestionImage(Base):
+    """Imagen de una pregunta en un slot (enunciado, opcion_a..e,
+    solucion). Una por slot; bytes en la base, como los logos de
+    Constancias."""
+    __tablename__ = "question_images"
+    __table_args__ = (UniqueConstraint("question_id", "slot"),)
+    id = Column(Integer, primary_key=True)
+    question_id = Column(Integer, ForeignKey("questions.id"), nullable=False)
+    slot = Column(String(20), nullable=False)
+    mime = Column(String(60), nullable=False)
+    data = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    question = relationship("Question", back_populates="images")
 
 
 class Setting(Base):
@@ -353,11 +439,13 @@ class Attempt(Base):
     __tablename__ = "attempts"
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    materia_id = Column(Integer, ForeignKey("materias.id"), nullable=True)
+    snap_materia = Column(String(200), nullable=False, default="")
     kind = Column(String(20), nullable=False)  # simulado / practica
     status = Column(String(20), default="en_curso", nullable=False)
     filter_label = Column(String(200), nullable=False, default="")
     started_at = Column(DateTime(timezone=True), default=utcnow)
-    expires_at = Column(DateTime(timezone=True), nullable=True)  # solo simulado
+    expires_at = Column(DateTime(timezone=True), nullable=True)  # si hay temporizador
     submitted_at = Column(DateTime(timezone=True), nullable=True)
     total_questions = Column(Integer, default=0)
     correct_count = Column(Integer, nullable=True)
@@ -370,9 +458,11 @@ class Attempt(Base):
                              cascade="all, delete-orphan",
                              order_by="AttemptQuestion.position")
 
+    materia = relationship("Materia")
+
     @property
     def kind_label(self):
-        return "Simulado FM" if self.kind == "simulado" else "Práctica"
+        return "Modo examen" if self.kind == "simulado" else "Modo práctica"
 
 
 class AttemptQuestion(Base):
@@ -405,6 +495,12 @@ class AttemptQuestion(Base):
 
     attempt = relationship("Attempt", back_populates="questions")
     question = relationship("Question")
+    images = relationship("AttemptQuestionImage",
+                          back_populates="attempt_question",
+                          cascade="all, delete-orphan")
+
+    def image_slots(self):
+        return {img.slot for img in self.images}
 
     def options(self):
         return [("A", self.snap_option_a), ("B", self.snap_option_b),
@@ -415,6 +511,44 @@ class AttemptQuestion(Base):
     def is_correct(self):
         return self.selected_answer is not None and \
             self.selected_answer == self.snap_answer_key
+
+
+class AttemptQuestionImage(Base):
+    """Foto de la imagen de la pregunta al crear el intento: los
+    resultados sobreviven a editar/borrar la pregunta."""
+    __tablename__ = "attempt_question_images"
+    __table_args__ = (UniqueConstraint("attempt_question_id", "slot"),)
+    id = Column(Integer, primary_key=True)
+    attempt_question_id = Column(
+        Integer, ForeignKey("attempt_questions.id"), nullable=False)
+    slot = Column(String(20), nullable=False)
+    mime = Column(String(60), nullable=False)
+    data = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    attempt_question = relationship("AttemptQuestion", back_populates="images")
+
+
+class QuestionReport(Base):
+    """Reporte de error de un alumno sobre una pregunta (desde
+    resultados). snap_title conserva el título aunque la pregunta se
+    elimine (question_id queda en NULL)."""
+    __tablename__ = "question_reports"
+    id = Column(Integer, primary_key=True)
+    question_id = Column(Integer, ForeignKey("questions.id"), nullable=True)
+    attempt_question_id = Column(
+        Integer, ForeignKey("attempt_questions.id"), nullable=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    snap_title = Column(String(300), nullable=False, default="")
+    comentario = Column(Text, nullable=False, default="")
+    estado = Column(String(20), default="pendiente", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    question = relationship("Question")
+    attempt_question = relationship("AttemptQuestion")
+    user = relationship("User")
 
 
 class Movimiento(Base):
@@ -685,7 +819,98 @@ def log_movimiento(s, admin, action, detail):
                      admin_label=label, action=action, detail=detail))
 
 
-# ---------------------------------------------------------------- ajustes del simulado
+# ---------------------------------------------------------------- materias / acceso
+def normalize_status(value):
+    """Estado de pregunta válido; acepta los valores viejos
+    borrador/publicada y los traduce a pendiente/aprobada."""
+    value = (value or "").strip().lower()
+    value = LEGACY_STATUSES.get(value, value)
+    return value if value in QUESTION_STATUSES else None
+
+
+def user_materia_ids(s, user_id):
+    return {row.materia_id for row in s.query(UserMateria).filter(
+        UserMateria.user_id == user_id).all()}
+
+
+def can_access_materia(s, user, materia):
+    """Admin/dueño: todas. Alumno: solo las habilitadas y activas."""
+    if user is None or materia is None:
+        return False
+    if user.is_admin_effective:
+        return True
+    if not materia.activa:
+        return False
+    return s.query(UserMateria).filter(
+        UserMateria.user_id == user.id,
+        UserMateria.materia_id == materia.id).first() is not None
+
+
+def default_materia(s):
+    """Materia por defecto para las rutas viejas de compatibilidad:
+    la primera activa (Exam FM en producción)."""
+    return (s.query(Materia).filter(Materia.activa.is_(True))
+            .order_by(Materia.sort, Materia.id).first()
+            or s.query(Materia).order_by(Materia.sort, Materia.id).first())
+
+
+# ---------------------------------------------------------------- imágenes
+def detect_image_mime(data):
+    """Tipo de imagen por magic bytes (no por nombre ni content-type).
+    None si no es PNG/JPEG/GIF/WebP."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+SLOT_LABELS = {"enunciado": "enunciado", "opcion_a": "opción A",
+               "opcion_b": "opción B", "opcion_c": "opción C",
+               "opcion_d": "opción D", "opcion_e": "opción E",
+               "solucion": "solución"}
+
+
+def read_uploaded_images(files):
+    """Lee las imágenes del formulario de pregunta. Devuelve
+    (dict slot->(mime, data), error). Solo incluye slots con archivo."""
+    images = {}
+    for slot in IMAGE_SLOTS:
+        upload = files.get(f"imagen_{slot}")
+        if upload is None or not upload.filename:
+            continue
+        data = upload.read()
+        if len(data) > IMAGE_MAX_BYTES:
+            return None, (f"La imagen de {SLOT_LABELS[slot]} pesa más de "
+                          f"5 MB; súbela más ligera.")
+        mime = detect_image_mime(data)
+        if mime is None:
+            return None, (f"La imagen de {SLOT_LABELS[slot]} no es PNG, "
+                          f"JPEG, GIF ni WebP válido.")
+        images[slot] = (mime, data)
+    return images, None
+
+
+def apply_question_images(s, question, images, remove_slots):
+    """Aplica altas/cambios/bajas de imágenes. No hace commit."""
+    by_slot = {img.slot: img for img in question.images}
+    for slot in remove_slots:
+        if slot in by_slot and slot not in images:
+            s.delete(by_slot[slot])
+    for slot, (mime, data) in images.items():
+        if slot in by_slot:
+            by_slot[slot].mime = mime
+            by_slot[slot].data = data
+        else:
+            s.add(QuestionImage(question_id=question.id, slot=slot,
+                                mime=mime, data=data))
+
+
+# ---------------------------------------------------------------- ajustes (defaults)
 def get_setting_int(s, key, default):
     row = s.query(Setting).filter(Setting.key == key).first()
     try:
@@ -703,29 +928,38 @@ def set_setting(s, key, value):
         row.value = str(value)
 
 
-def simulado_config(s):
-    """(preguntas, minutos) configurados para el simulado FM."""
+def materia_defaults(s):
+    """(preguntas, minutos) por defecto para una materia nueva: los
+    valores viejos de settings si existen, si no 30/150."""
     return (get_setting_int(s, "simulado_preguntas", DEFAULT_SIMULADO_PREGUNTAS),
             get_setting_int(s, "simulado_minutos", DEFAULT_SIMULADO_MINUTOS))
 
 
 # ---------------------------------------------------------------- intentos
-def published_questions(s):
-    return s.query(Question).filter(Question.status == "publicada")
+def approved_questions(s, materia_id=None):
+    """Preguntas aprobadas (las únicas que entran a examen/práctica)."""
+    query = s.query(Question).filter(Question.status == "aprobada")
+    if materia_id is not None:
+        query = query.filter(Question.materia_id == materia_id)
+    return query
 
 
-def create_attempt(s, user_id, kind, questions, filter_label, minutes=None):
-    """Crea el intento con snapshot de cada pregunta. No hace commit."""
+def create_attempt(s, user_id, kind, questions, filter_label, minutes=None,
+                   materia=None):
+    """Crea el intento con snapshot de cada pregunta (texto e
+    imágenes). No hace commit."""
     now = utcnow()
     attempt = Attempt(
         user_id=user_id, kind=kind, status="en_curso",
+        materia_id=materia.id if materia else None,
+        snap_materia=materia.nombre if materia else "",
         filter_label=filter_label, started_at=now,
         expires_at=(now + timedelta(minutes=minutes)) if minutes else None,
         total_questions=len(questions))
     s.add(attempt)
     s.flush()
     for i, q in enumerate(questions, start=1):
-        s.add(AttemptQuestion(
+        row = AttemptQuestion(
             attempt_id=attempt.id, question_id=q.id, position=i,
             snap_title=q.title, snap_stem=q.stem,
             snap_option_a=q.option_a, snap_option_b=q.option_b,
@@ -734,7 +968,13 @@ def create_attempt(s, user_id, kind, questions, filter_label, minutes=None):
             snap_solution=q.solution,
             snap_module=q.module.label if q.module else "",
             snap_chapter=q.chapter.label if q.chapter else "",
-            snap_topic=q.topic.name if q.topic else ""))
+            snap_topic=q.topic.name if q.topic else "")
+        s.add(row)
+        s.flush()
+        for img in q.images:
+            s.add(AttemptQuestionImage(
+                attempt_question_id=row.id, slot=img.slot,
+                mime=img.mime, data=img.data))
     s.flush()
     return attempt
 
@@ -753,7 +993,8 @@ def submit_attempt(s, attempt):
 
 
 def maybe_expire(s, attempt):
-    """Si el simulado ya venció (reloj del servidor), se entrega solo.
+    """Si el intento con temporizador ya venció (reloj del servidor),
+    se entrega solo.
     Devuelve True si lo entregó en esta llamada. No hace commit."""
     if attempt.status != "en_curso" or not attempt.expires_at:
         return False
@@ -764,15 +1005,9 @@ def maybe_expire(s, attempt):
 
 
 def attempt_pending(attempt):
-    """(en blanco, marcadas) para pedir confirmación al entregar. En
-    práctica, una pregunta sin comprobar cuenta como pendiente."""
-    blanks = 0
-    for r in attempt.questions:
-        if attempt.kind == "practica":
-            if r.checked_at is None:
-                blanks += 1
-        elif r.selected_answer is None:
-            blanks += 1
+    """(en blanco, marcadas) para pedir confirmación al entregar.
+    Igual en examen y práctica: blanco = sin respuesta elegida."""
+    blanks = sum(1 for r in attempt.questions if r.selected_answer is None)
     flagged = sum(1 for r in attempt.questions if r.flagged)
     return blanks, flagged
 
@@ -799,11 +1034,36 @@ def results_data(attempt):
     rows = attempt.questions
     return {
         "attempt": attempt, "rows": rows,
+        "row_images": {r.id: r.image_slots() for r in rows},
         "by_module": breakdown(rows, "snap_module"),
         "by_chapter": breakdown(rows, "snap_chapter"),
         "by_topic": breakdown(rows, "snap_topic"),
         "band": band_for(attempt.score_percent),
     }
+
+
+def question_stats(s, question_ids):
+    """{question_id: {"veces": n, "acierto": %|None}} desde intentos
+    entregados. Sin datos: veces 0 y acierto None (se muestra «—»)."""
+    stats = {qid: {"veces": 0, "correctas": 0, "acierto": None}
+             for qid in question_ids}
+    if not question_ids:
+        return stats
+    rows = (s.query(AttemptQuestion.question_id,
+                    func.count(AttemptQuestion.id),
+                    func.sum(case(
+                        (AttemptQuestion.selected_answer
+                         == AttemptQuestion.snap_answer_key, 1), else_=0)))
+            .join(Attempt, Attempt.id == AttemptQuestion.attempt_id)
+            .filter(Attempt.status == "entregado",
+                    AttemptQuestion.question_id.in_(list(question_ids)))
+            .group_by(AttemptQuestion.question_id).all())
+    for qid, veces, correctas in rows:
+        correctas = int(correctas or 0)
+        stats[qid] = {"veces": int(veces), "correctas": correctas,
+                      "acierto": (round(100.0 * correctas / veces, 1)
+                                  if veces else None)}
+    return stats
 
 
 def get_own_attempt(s, attempt_id, allow_admin=False):
@@ -1031,27 +1291,21 @@ def _expire_user_attempts(s, user_id):
 @app.route("/mis-examenes")
 @login_required
 def dashboard():
-    """Panel del alumno: banco publicado disponible, iniciar simulado FM,
-    práctica por capítulo o tema, intentos en curso e historial reciente."""
+    """Panel del alumno: tarjetas de materias (apagadas las no
+    habilitadas), intentos en curso e historial reciente."""
     s = db()
     try:
         _expire_user_attempts(s, session["user_id"])
-        preguntas_cfg, minutos_cfg = simulado_config(s)
-        available = published_questions(s).count()
-        chapters = (s.query(Chapter).join(Module)
-                    .order_by(Module.sort, Chapter.sort, Chapter.id).all())
-        chapter_rows = []
-        topic_rows = []
-        for chapter in chapters:
-            count = published_questions(s).filter(
-                Question.chapter_id == chapter.id).count()
-            chapter_rows.append({"chapter": chapter, "count": count})
-            for topic in chapter.topics:
-                tcount = published_questions(s).filter(
-                    Question.topic_id == topic.id).count()
-                if tcount:
-                    topic_rows.append({"topic": topic, "chapter": chapter,
-                                       "count": tcount})
+        user = s.get(User, session["user_id"])
+        materias = (s.query(Materia)
+                    .order_by(Materia.sort, Materia.id).all())
+        if not (user and user.is_admin_effective):
+            materias = [m for m in materias if m.activa]
+        materia_rows = [{
+            "materia": m,
+            "acceso": can_access_materia(s, user, m),
+            "disponibles": approved_questions(s, m.id).count(),
+        } for m in materias]
         attempts = (s.query(Attempt)
                     .filter(Attempt.user_id == session["user_id"])
                     .order_by(Attempt.started_at.desc(), Attempt.id.desc())
@@ -1059,9 +1313,7 @@ def dashboard():
         en_curso = [a for a in attempts if a.status == "en_curso"]
         recientes = attempts[:10]
         return render_template(
-            "dashboard.html", available=available,
-            preguntas_cfg=preguntas_cfg, minutos_cfg=minutos_cfg,
-            chapter_rows=chapter_rows, topic_rows=topic_rows,
+            "dashboard.html", materia_rows=materia_rows,
             en_curso=en_curso, recientes=recientes)
     finally:
         s.close()
@@ -1082,29 +1334,148 @@ def historial():
         s.close()
 
 
+def _materia_o_403(s, materia_id):
+    """Materia si existe y el alumno tiene acceso; si no, aborta
+    (404 inexistente, 403 sin acceso)."""
+    materia = s.get(Materia, materia_id)
+    if materia is None:
+        abort(404)
+    user = s.get(User, session.get("user_id"))
+    if not can_access_materia(s, user, materia):
+        abort(403)
+    return materia
+
+
+@app.route("/materia/<int:materia_id>")
+@login_required
+def materia_view(materia_id):
+    """Página de la materia: modo examen y modo práctica por temas."""
+    s = db()
+    try:
+        materia = _materia_o_403(s, materia_id)
+        _expire_user_attempts(s, session["user_id"])
+        available = approved_questions(s, materia.id).count()
+        chapters = (s.query(Chapter).join(Module)
+                    .filter(Module.materia_id == materia.id)
+                    .order_by(Module.sort, Chapter.sort, Chapter.id).all())
+        chapter_rows = []
+        for chapter in chapters:
+            topic_rows = []
+            chapter_total = 0
+            for topic in chapter.topics:
+                count = approved_questions(s, materia.id).filter(
+                    Question.topic_id == topic.id).count()
+                chapter_total += count
+                topic_rows.append({"topic": topic, "count": count})
+            chapter_rows.append({"chapter": chapter, "count": chapter_total,
+                                 "topic_rows": topic_rows})
+        return render_template(
+            "materia.html", materia=materia, available=available,
+            chapter_rows=chapter_rows)
+    finally:
+        s.close()
+
+
+def _start_examen(s, materia):
+    pool = approved_questions(s, materia.id).all()
+    if not pool:
+        flash(f"Todavía no hay preguntas aprobadas en {materia.nombre}.",
+              "error")
+        return redirect(url_for("materia_view", materia_id=materia.id))
+    k = min(materia.exam_preguntas, len(pool))
+    chosen = SystemRandom().sample(pool, k)
+    label = f"{materia.nombre} · Modo examen"
+    if k < materia.exam_preguntas:
+        label = (f"{materia.nombre} · Modo examen ({k} de "
+                 f"{materia.exam_preguntas} preguntas: es todo el banco "
+                 f"aprobado por ahora)")
+        flash(f"Aviso: el banco aprobado de {materia.nombre} tiene "
+              f"{len(pool)} pregunta(s), así que este examen trae {k} en "
+              f"vez de {materia.exam_preguntas}.", "warn")
+    attempt = create_attempt(s, session["user_id"], "simulado", chosen,
+                             label, minutes=materia.exam_minutos,
+                             materia=materia)
+    s.commit()
+    return redirect(url_for("attempt_view", attempt_id=attempt.id))
+
+
+@app.route("/materia/<int:materia_id>/examen/iniciar", methods=["POST"])
+@login_required
+def start_examen(materia_id):
+    s = db()
+    try:
+        return _start_examen(s, _materia_o_403(s, materia_id))
+    finally:
+        s.close()
+
+
+@app.route("/materia/<int:materia_id>/practica/iniciar", methods=["POST"])
+@login_required
+def start_practica_materia(materia_id):
+    """Práctica: uno o varios temas, cantidad y tiempo ilimitado o
+    cuenta regresiva. Retroalimentación solo al final."""
+    s = db()
+    try:
+        materia = _materia_o_403(s, materia_id)
+        topic_ids = [int(t) for t in request.form.getlist("tema_ids")
+                     if t.isdigit()]
+        cantidad = request.form.get("cantidad", type=int)
+        tiempo = (request.form.get("tiempo") or "ilimitado").strip()
+        minutos = request.form.get("minutos", type=int)
+        if not topic_ids:
+            flash("Elige al menos un tema para practicar.", "error")
+            return redirect(url_for("materia_view", materia_id=materia.id))
+        topics = (s.query(Topic).join(Chapter).join(Module)
+                  .filter(Topic.id.in_(topic_ids),
+                          Module.materia_id == materia.id).all())
+        if len(topics) != len(set(topic_ids)):
+            flash("Alguno de esos temas no pertenece a esta materia.",
+                  "error")
+            return redirect(url_for("materia_view", materia_id=materia.id))
+        pool = approved_questions(s, materia.id).filter(
+            Question.topic_id.in_(topic_ids)).all()
+        if not pool:
+            flash("No hay preguntas aprobadas en los temas elegidos "
+                  "todavía.", "error")
+            return redirect(url_for("materia_view", materia_id=materia.id))
+        if not cantidad or cantidad < 1 or cantidad > len(pool):
+            flash(f"El número de preguntas debe estar entre 1 y "
+                  f"{len(pool)} (las aprobadas disponibles en los temas "
+                  f"elegidos).", "error")
+            return redirect(url_for("materia_view", materia_id=materia.id))
+        if tiempo == "cuenta":
+            if not minutos or not (1 <= minutos <= 600):
+                flash("Los minutos de la cuenta regresiva deben estar "
+                      "entre 1 y 600.", "error")
+                return redirect(url_for("materia_view",
+                                        materia_id=materia.id))
+        else:
+            minutos = None
+        chosen = SystemRandom().sample(pool, cantidad)
+        nombres = ", ".join(sorted(t.name for t in topics))
+        label = f"{materia.nombre} · Práctica · {nombres}"
+        if minutos:
+            label += f" · {minutos} min"
+        attempt = create_attempt(s, session["user_id"], "practica", chosen,
+                                 label, minutes=minutos, materia=materia)
+        s.commit()
+        return redirect(url_for("attempt_view", attempt_id=attempt.id))
+    finally:
+        s.close()
+
+
 @app.route("/simulado/iniciar", methods=["POST"])
 @login_required
 def start_simulado():
+    """Compatibilidad: modo examen de la materia por defecto."""
     s = db()
     try:
-        preguntas_cfg, minutos_cfg = simulado_config(s)
-        pool = published_questions(s).all()
-        if not pool:
-            flash("Todavía no hay preguntas publicadas en el banco.", "error")
+        materia = default_materia(s)
+        if materia is None:
+            flash("Todavía no hay materias configuradas.", "error")
             return redirect(url_for("dashboard"))
-        k = min(preguntas_cfg, len(pool))
-        chosen = SystemRandom().sample(pool, k)
-        label = "Simulado FM"
-        if k < preguntas_cfg:
-            label = (f"Simulado FM ({k} de {preguntas_cfg} preguntas: "
-                     f"es todo el banco publicado por ahora)")
-            flash(f"Aviso: el banco publicado tiene {len(pool)} pregunta(s), "
-                  f"así que este simulado trae {k} en vez de "
-                  f"{preguntas_cfg}.", "warn")
-        attempt = create_attempt(s, session["user_id"], "simulado", chosen,
-                                 label, minutes=minutos_cfg)
-        s.commit()
-        return redirect(url_for("attempt_view", attempt_id=attempt.id))
+        _materia_o_403(s, materia.id)
+        return _start_examen(s, materia)
     finally:
         s.close()
 
@@ -1112,42 +1483,52 @@ def start_simulado():
 @app.route("/practica/iniciar", methods=["POST"])
 @login_required
 def start_practica():
+    """Compatibilidad: práctica de un capítulo o un tema de la materia
+    por defecto, sin temporizador."""
     s = db()
     try:
+        materia = default_materia(s)
+        if materia is None:
+            flash("Todavía no hay materias configuradas.", "error")
+            return redirect(url_for("dashboard"))
+        _materia_o_403(s, materia.id)
         chapter_id = request.form.get("capitulo_id", type=int)
         topic_id = request.form.get("tema_id", type=int)
         cantidad = request.form.get("cantidad", type=int)
         if bool(chapter_id) == bool(topic_id):
             flash("Elige un capítulo o un tema (solo uno) para practicar.",
                   "error")
-            return redirect(url_for("dashboard"))
-        query = published_questions(s)
+            return redirect(url_for("materia_view", materia_id=materia.id))
+        query = approved_questions(s, materia.id)
         if chapter_id:
             chapter = s.get(Chapter, chapter_id)
-            if chapter is None:
-                flash("Ese capítulo no existe.", "error")
-                return redirect(url_for("dashboard"))
+            if chapter is None or chapter.module.materia_id != materia.id:
+                flash("Ese capítulo no existe en esta materia.", "error")
+                return redirect(url_for("materia_view",
+                                        materia_id=materia.id))
             query = query.filter(Question.chapter_id == chapter.id)
-            label = f"Práctica · {chapter.label}"
+            label = f"{materia.nombre} · Práctica · {chapter.label}"
         else:
             topic = s.get(Topic, topic_id)
-            if topic is None:
-                flash("Ese tema no existe.", "error")
-                return redirect(url_for("dashboard"))
+            if topic is None or topic.chapter.module.materia_id != materia.id:
+                flash("Ese tema no existe en esta materia.", "error")
+                return redirect(url_for("materia_view",
+                                        materia_id=materia.id))
             query = query.filter(Question.topic_id == topic.id)
-            label = f"Práctica · {topic.name} ({topic.chapter.label})"
+            label = (f"{materia.nombre} · Práctica · {topic.name} "
+                     f"({topic.chapter.label})")
         pool = query.all()
         if not pool:
-            flash("No hay preguntas publicadas para esa práctica todavía.",
+            flash("No hay preguntas aprobadas para esa práctica todavía.",
                   "error")
-            return redirect(url_for("dashboard"))
+            return redirect(url_for("materia_view", materia_id=materia.id))
         if not cantidad or cantidad < 1 or cantidad > len(pool):
             flash(f"El número de preguntas debe estar entre 1 y "
-                  f"{len(pool)} (las publicadas disponibles).", "error")
-            return redirect(url_for("dashboard"))
+                  f"{len(pool)} (las aprobadas disponibles).", "error")
+            return redirect(url_for("materia_view", materia_id=materia.id))
         chosen = SystemRandom().sample(pool, cantidad)
         attempt = create_attempt(s, session["user_id"], "practica", chosen,
-                                 label)
+                                 label, materia=materia)
         s.commit()
         return redirect(url_for("attempt_view", attempt_id=attempt.id))
     finally:
@@ -1164,7 +1545,7 @@ def attempt_view(attempt_id):
         attempt = get_own_attempt(s, attempt_id)
         if maybe_expire(s, attempt):
             s.commit()
-            flash("Se acabó el tiempo: tu simulado se entregó "
+            flash("Se acabó el tiempo: tu examen se entregó "
                   "automáticamente.", "warn")
             return redirect(url_for("attempt_results",
                                     attempt_id=attempt.id))
@@ -1183,7 +1564,8 @@ def attempt_view(attempt_id):
         return render_template(
             "intento.html", attempt=attempt, rows=attempt.questions,
             current=current, pos=pos, total=total, blanks=blanks,
-            flagged=flagged, expires_ms=expires_ms)
+            flagged=flagged, expires_ms=expires_ms,
+            current_images=current.image_slots() if current else set())
     finally:
         s.close()
 
@@ -1191,14 +1573,15 @@ def attempt_view(attempt_id):
 @app.route("/intento/<int:attempt_id>/guardar", methods=["POST"])
 @login_required
 def attempt_save(attempt_id):
-    """Guarda la respuesta/marca de la pregunta actual y navega, comprueba
-    (práctica) o entrega según la acción. Todo se valida en servidor."""
+    """Guarda la respuesta/marca de la pregunta actual (vacía =
+    desmarcar) y navega o entrega según la acción. Sin retroalimentación
+    inmediata en ningún modo: eso va en resultados."""
     s = db()
     try:
         attempt = get_own_attempt(s, attempt_id)
         if maybe_expire(s, attempt):
             s.commit()
-            flash("Se acabó el tiempo: tu simulado se entregó "
+            flash("Se acabó el tiempo: tu examen se entregó "
                   "automáticamente.", "warn")
             return redirect(url_for("attempt_results",
                                     attempt_id=attempt.id))
@@ -1211,22 +1594,10 @@ def attempt_save(attempt_id):
         row = attempt.questions[pos - 1] if total else None
         accion = request.form.get("accion", "guardar")
         if row is not None:
-            locked = (attempt.kind == "practica"
-                      and row.checked_at is not None)
-            if not locked:
-                answer = (request.form.get("respuesta") or "").strip().upper()
-                row.selected_answer = answer if answer in ANSWER_KEYS else None
-                row.flagged = request.form.get("marcada") == "1"
-            if accion == "comprobar" and attempt.kind == "practica":
-                if locked:
-                    pass  # ya estaba bloqueada; se muestra la retroalimentación
-                elif row.selected_answer is None:
-                    s.commit()
-                    flash("Elige una opción antes de comprobar.", "warn")
-                    return redirect(url_for("attempt_view",
-                                            attempt_id=attempt.id, q=pos))
-                else:
-                    row.checked_at = utcnow()
+            # Respuesta vacía = desmarcar / dejar en blanco (ambos modos).
+            answer = (request.form.get("respuesta") or "").strip().upper()
+            row.selected_answer = answer if answer in ANSWER_KEYS else None
+            row.flagged = request.form.get("marcada") == "1"
         s.commit()
         if accion == "anterior":
             pos = max(1, pos - 1)
@@ -1267,7 +1638,7 @@ def attempt_confirm(attempt_id):
         attempt = get_own_attempt(s, attempt_id)
         if maybe_expire(s, attempt):
             s.commit()
-            flash("Se acabó el tiempo: tu simulado se entregó "
+            flash("Se acabó el tiempo: tu examen se entregó "
                   "automáticamente.", "warn")
             return redirect(url_for("attempt_results",
                                     attempt_id=attempt.id))
@@ -1304,6 +1675,88 @@ def attempt_results(attempt_id):
         s.close()
 
 
+@app.route("/pregunta/<int:question_id>/imagen/<slot>")
+@login_required
+def question_image(question_id, slot):
+    """Imagen de una pregunta del banco. Admin siempre; alumno solo si
+    la pregunta está aprobada y tiene la materia habilitada."""
+    if slot not in IMAGE_SLOTS:
+        abort(404)
+    s = db()
+    try:
+        question = s.get(Question, question_id)
+        if question is None:
+            abort(404)
+        user = s.get(User, session.get("user_id"))
+        if not (user and user.is_admin_effective):
+            if question.status != "aprobada" or not can_access_materia(
+                    s, user, question.materia):
+                abort(404)
+        img = s.query(QuestionImage).filter(
+            QuestionImage.question_id == question.id,
+            QuestionImage.slot == slot).first()
+        if img is None:
+            abort(404)
+        return Response(img.data, mimetype=img.mime,
+                        headers={"Cache-Control": "private, max-age=3600"})
+    finally:
+        s.close()
+
+
+@app.route("/intento-pregunta/<int:aq_id>/imagen/<slot>")
+@login_required
+def attempt_question_image(aq_id, slot):
+    """Imagen snapshot de una pregunta de intento: solo el dueño del
+    intento o un administrador."""
+    if slot not in IMAGE_SLOTS:
+        abort(404)
+    s = db()
+    try:
+        row = s.get(AttemptQuestion, aq_id)
+        if row is None:
+            abort(404)
+        user = s.get(User, session.get("user_id"))
+        if row.attempt.user_id != session.get("user_id") and not (
+                user and user.is_admin_effective):
+            abort(404)
+        img = s.query(AttemptQuestionImage).filter(
+            AttemptQuestionImage.attempt_question_id == row.id,
+            AttemptQuestionImage.slot == slot).first()
+        if img is None:
+            abort(404)
+        return Response(img.data, mimetype=img.mime,
+                        headers={"Cache-Control": "private, max-age=3600"})
+    finally:
+        s.close()
+
+
+@app.route("/intento/<int:attempt_id>/pregunta/<int:aq_id>/reportar",
+           methods=["POST"])
+@login_required
+def report_question(attempt_id, aq_id):
+    """El alumno reporta un error en una pregunta desde resultados."""
+    s = db()
+    try:
+        attempt = get_own_attempt(s, attempt_id)
+        row = s.get(AttemptQuestion, aq_id)
+        if row is None or row.attempt_id != attempt.id:
+            abort(404)
+        if attempt.status != "entregado":
+            flash("Puedes reportar errores al ver tus resultados.", "warn")
+            return redirect(url_for("attempt_view", attempt_id=attempt.id))
+        comentario = (request.form.get("comentario") or "").strip()[:2000]
+        s.add(QuestionReport(
+            question_id=row.question_id, attempt_question_id=row.id,
+            user_id=session["user_id"], snap_title=row.snap_title,
+            comentario=comentario, estado="pendiente"))
+        s.commit()
+        flash("Gracias: tu reporte quedó registrado y lo revisará un "
+              "administrador.", "ok")
+        return redirect(url_for("attempt_results", attempt_id=attempt.id))
+    finally:
+        s.close()
+
+
 # ---------------------------------------------------------------- admin
 @app.route("/admin")
 @login_required
@@ -1311,12 +1764,12 @@ def attempt_results(attempt_id):
 def admin():
     s = db()
     try:
-        preguntas_cfg, minutos_cfg = simulado_config(s)
         users = s.query(User).order_by(User.name).all()
         counts = {
-            "publicadas": published_questions(s).count(),
-            "borradores": s.query(Question).filter(
-                Question.status == "borrador").count(),
+            "aprobadas": approved_questions(s).count(),
+            "pendientes": s.query(Question).filter(
+                Question.status == "pendiente").count(),
+            "materias": s.query(Materia).count(),
             "modulos": s.query(Module).count(),
             "capitulos": s.query(Chapter).count(),
             "temas": s.query(Topic).count(),
@@ -1326,37 +1779,137 @@ def admin():
             "entregados": s.query(Attempt).filter(
                 Attempt.status == "entregado").count(),
             "alumnos": s.query(User).count(),
+            "reportes_pendientes": s.query(QuestionReport).filter(
+                QuestionReport.estado == "pendiente").count(),
         }
+        materias = (s.query(Materia)
+                    .order_by(Materia.sort, Materia.id).all())
+        materia_rows = [{
+            "materia": m,
+            "aprobadas": approved_questions(s, m.id).count(),
+            "pendientes": s.query(Question).filter(
+                Question.materia_id == m.id,
+                Question.status == "pendiente").count(),
+            "alumnos": s.query(UserMateria).filter(
+                UserMateria.materia_id == m.id).count(),
+        } for m in materias]
+        preguntas_def, minutos_def = materia_defaults(s)
         return render_template("admin.html", counts=counts, users=users,
-                               preguntas_cfg=preguntas_cfg,
-                               minutos_cfg=minutos_cfg)
+                               materia_rows=materia_rows,
+                               preguntas_def=preguntas_def,
+                               minutos_def=minutos_def)
     finally:
         s.close()
 
 
-@app.route("/admin/ajustes", methods=["POST"])
+def _materia_from_form(form):
+    nombre = (form.get("nombre") or "").strip()
+    descripcion = (form.get("descripcion") or "").strip()
+    preguntas = form.get("exam_preguntas", type=int)
+    minutos = form.get("exam_minutos", type=int)
+    sort = form.get("sort", type=int) or 0
+    if not nombre:
+        return None, "La materia necesita un nombre."
+    if not preguntas or not (1 <= preguntas <= 200):
+        return None, "Las preguntas del modo examen deben estar entre 1 y 200."
+    if not minutos or not (1 <= minutos <= 600):
+        return None, "Los minutos del modo examen deben estar entre 1 y 600."
+    return {"nombre": nombre, "descripcion": descripcion,
+            "exam_preguntas": preguntas, "exam_minutos": minutos,
+            "sort": sort, "activa": form.get("activa") == "1"}, None
+
+
+@app.route("/admin/materias", methods=["POST"])
 @login_required
 @admin_required
-def admin_settings():
+def admin_materia_create():
     s = db()
     try:
-        preguntas = request.form.get("simulado_preguntas", type=int)
-        minutos = request.form.get("simulado_minutos", type=int)
-        if not preguntas or not (1 <= preguntas <= 200):
-            flash("Las preguntas del simulado deben estar entre 1 y 200.",
-                  "error")
+        data, error = _materia_from_form(request.form)
+        if error:
+            flash(error, "error")
             return redirect(url_for("admin"))
-        if not minutos or not (1 <= minutos <= 600):
-            flash("Los minutos del simulado deben estar entre 1 y 600.",
-                  "error")
-            return redirect(url_for("admin"))
-        set_setting(s, "simulado_preguntas", preguntas)
-        set_setting(s, "simulado_minutos", minutos)
-        log_movimiento(s, admin_user(s), "ajustes_simulado",
-                       f"Simulado FM configurado a {preguntas} preguntas / "
-                       f"{minutos} minutos.")
+        materia = Materia(**data)
+        s.add(materia)
+        s.flush()
+        log_movimiento(s, admin_user(s), "crear_materia",
+                       f"Creó la materia «{materia.nombre}» "
+                       f"({materia.exam_preguntas} preguntas / "
+                       f"{materia.exam_minutos} minutos).")
         s.commit()
-        flash("Ajustes del simulado guardados.", "ok")
+        flash(f"Materia «{materia.nombre}» creada. Crea sus módulos y "
+              f"capítulos en Catálogos.", "ok")
+        return redirect(url_for("admin"))
+    finally:
+        s.close()
+
+
+@app.route("/admin/materias/<int:materia_id>/editar", methods=["GET", "POST"])
+@login_required
+@admin_required
+def admin_materia_edit(materia_id):
+    s = db()
+    try:
+        materia = s.get(Materia, materia_id)
+        if materia is None:
+            abort(404)
+        if request.method == "POST":
+            data, error = _materia_from_form(request.form)
+            if error:
+                flash(error, "error")
+                return redirect(url_for("admin_materia_edit",
+                                        materia_id=materia.id))
+            for key, value in data.items():
+                setattr(materia, key, value)
+            log_movimiento(s, admin_user(s), "editar_materia",
+                           f"Editó la materia «{materia.nombre}» "
+                           f"({'activa' if materia.activa else 'inactiva'}, "
+                           f"{materia.exam_preguntas} preguntas / "
+                           f"{materia.exam_minutos} minutos).")
+            s.commit()
+            flash("Materia actualizada.", "ok")
+            return redirect(url_for("admin"))
+        return render_template("admin_materia_form.html", materia=materia)
+    finally:
+        s.close()
+
+
+@app.route("/admin/materias/<int:materia_id>/eliminar", methods=["POST"])
+@login_required
+@admin_required
+def admin_materia_delete(materia_id):
+    s = db()
+    try:
+        materia = s.get(Materia, materia_id)
+        if materia is None:
+            abort(404)
+        preguntas = s.query(Question).filter(
+            Question.materia_id == materia.id).count()
+        intentos = s.query(Attempt).filter(
+            Attempt.materia_id == materia.id).count()
+        if preguntas or intentos:
+            flash(f"No se puede eliminar «{materia.nombre}»: tiene "
+                  f"{preguntas} pregunta(s) y {intentos} intento(s). "
+                  f"Desactívala mejor.", "error")
+            return redirect(url_for("admin"))
+        nombre = materia.nombre
+        s.query(UserMateria).filter(
+            UserMateria.materia_id == materia.id).delete(
+            synchronize_session=False)
+        for module in list(materia.modules):
+            for chapter in list(module.chapters):
+                s.query(Topic).filter(
+                    Topic.chapter_id == chapter.id).delete(
+                    synchronize_session=False)
+                s.delete(chapter)
+            s.delete(module)
+        s.flush()
+        s.delete(materia)
+        log_movimiento(s, admin_user(s), "eliminar_materia",
+                       f"Eliminó la materia «{nombre}» (sin preguntas ni "
+                       f"intentos).")
+        s.commit()
+        flash(f"Materia «{nombre}» eliminada.", "ok")
         return redirect(url_for("admin"))
     finally:
         s.close()
@@ -1364,14 +1917,46 @@ def admin_settings():
 
 def _catalogs(s):
     return {
-        "modules": s.query(Module).order_by(Module.sort, Module.id).all(),
-        "chapters": (s.query(Chapter).join(Module)
-                     .order_by(Module.sort, Chapter.sort, Chapter.id).all()),
+        "materias": (s.query(Materia)
+                     .order_by(Materia.sort, Materia.id).all()),
+        "modules": (s.query(Module).join(Materia)
+                    .order_by(Materia.sort, Module.sort, Module.id).all()),
+        "chapters": (s.query(Chapter).join(Module).join(Materia)
+                     .order_by(Materia.sort, Module.sort, Chapter.sort,
+                               Chapter.id).all()),
         "topics": (s.query(Topic).join(Chapter)
                    .order_by(Chapter.sort, Topic.name).all()),
         "outcomes": s.query(Outcome).order_by(Outcome.code).all(),
         "skills": s.query(Skill).order_by(Skill.code).all(),
     }
+
+
+def _question_filter_query(s, args):
+    """Consulta de preguntas con los filtros de la lista (materia,
+    módulo, capítulo, tema, estado, búsqueda)."""
+    query = s.query(Question)
+    materia_id = args.get("materia_id", type=int)
+    module_id = args.get("modulo_id", type=int)
+    chapter_id = args.get("capitulo_id", type=int)
+    topic_id = args.get("tema_id", type=int)
+    status = normalize_status(args.get("estado")) or ""
+    q = (args.get("q") or "").strip()
+    if materia_id:
+        query = query.filter(Question.materia_id == materia_id)
+    if module_id:
+        query = query.filter(Question.module_id == module_id)
+    if chapter_id:
+        query = query.filter(Question.chapter_id == chapter_id)
+    if topic_id:
+        query = query.filter(Question.topic_id == topic_id)
+    if status:
+        query = query.filter(Question.status == status)
+    if q:
+        query = query.filter(func.lower(Question.title).like(f"%{q.lower()}%"))
+    filtro = {"materia_id": materia_id, "modulo_id": module_id,
+              "capitulo_id": chapter_id, "tema_id": topic_id,
+              "estado": status, "q": q}
+    return query, filtro
 
 
 @app.route("/admin/preguntas")
@@ -1380,29 +1965,81 @@ def _catalogs(s):
 def admin_questions():
     s = db()
     try:
-        query = s.query(Question)
-        module_id = request.args.get("modulo_id", type=int)
-        chapter_id = request.args.get("capitulo_id", type=int)
-        topic_id = request.args.get("tema_id", type=int)
-        status = (request.args.get("estado") or "").strip()
-        q = (request.args.get("q") or "").strip()
-        if module_id:
-            query = query.filter(Question.module_id == module_id)
-        if chapter_id:
-            query = query.filter(Question.chapter_id == chapter_id)
-        if topic_id:
-            query = query.filter(Question.topic_id == topic_id)
-        if status in QUESTION_STATUSES:
-            query = query.filter(Question.status == status)
-        if q:
-            query = query.filter(
-                func.lower(Question.title).like(f"%{q.lower()}%"))
-        questions = (query.order_by(Question.module_id, Question.chapter_id,
-                                    Question.id).limit(500).all())
+        query, filtro = _question_filter_query(s, request.args)
+        questions = (query.order_by(Question.materia_id, Question.module_id,
+                                    Question.chapter_id, Question.id)
+                     .limit(500).all())
+        stats = question_stats(s, [q.id for q in questions])
+        pendientes_filtro = 0
+        if filtro["estado"] == "pendiente":
+            pendientes_filtro = query.count()
         return render_template(
-            "admin_preguntas.html", questions=questions, **_catalogs(s),
-            filtro={"modulo_id": module_id, "capitulo_id": chapter_id,
-                    "tema_id": topic_id, "estado": status, "q": q})
+            "admin_preguntas.html", questions=questions, stats=stats,
+            pendientes_filtro=pendientes_filtro, **_catalogs(s),
+            filtro=filtro)
+    finally:
+        s.close()
+
+
+@app.route("/admin/preguntas/aprobar-lote", methods=["POST"])
+@login_required
+@admin_required
+def admin_questions_approve_bulk():
+    """Aprueba todas las pendientes que cumplen el filtro actual."""
+    s = db()
+    try:
+        query, filtro = _question_filter_query(s, request.form)
+        pendientes = query.filter(Question.status == "pendiente").all()
+        for question in pendientes:
+            question.status = "aprobada"
+        log_movimiento(s, admin_user(s), "aprobar_lote",
+                       f"Aprobó en lote {len(pendientes)} pregunta(s) "
+                       f"pendientes del filtro.")
+        s.commit()
+        flash(f"{len(pendientes)} pregunta(s) aprobada(s) en lote.", "ok")
+        params = {k: v for k, v in filtro.items() if v}
+        return redirect(url_for("admin_questions", **{
+            "materia_id": params.get("materia_id"),
+            "modulo_id": params.get("modulo_id"),
+            "capitulo_id": params.get("capitulo_id"),
+            "tema_id": params.get("tema_id"),
+            "estado": params.get("estado"),
+            "q": params.get("q") or None}))
+    finally:
+        s.close()
+
+
+@app.route("/admin/exportar.csv")
+@login_required
+@admin_required
+def admin_export_csv():
+    """Exporta el banco de una materia (opcional: solo un estado) con
+    las mismas 12 columnas de importación, UTF-8 con BOM para Excel."""
+    s = db()
+    try:
+        materia_id = request.args.get("materia_id", type=int)
+        materia = s.get(Materia, materia_id) if materia_id else None
+        if materia is None:
+            flash("Elige una materia para exportar su banco.", "error")
+            return redirect(url_for("admin_questions"))
+        query = s.query(Question).filter(Question.materia_id == materia.id)
+        status = normalize_status(request.args.get("estado"))
+        if status:
+            query = query.filter(Question.status == status)
+        questions = (query.order_by(Question.module_id, Question.chapter_id,
+                                    Question.id).all())
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(CSV_COLUMNS)
+        for q in questions:
+            writer.writerow([q.title, q.stem, q.option_a, q.option_b,
+                             q.option_c, q.option_d, q.option_e,
+                             q.answer_key, q.solution, q.module.code,
+                             q.chapter.code, q.topic.name])
+        body = "﻿" + out.getvalue()  # BOM para Excel
+        filename = f"banco-{materia.id}.csv"
+        return Response(body, mimetype="text/csv; charset=utf-8", headers={
+            "Content-Disposition": f"attachment; filename={filename}"})
     finally:
         s.close()
 
@@ -1419,7 +2056,7 @@ def _question_from_form(s, form):
         "option_e": clean("option_e"),
         "answer_key": clean("answer_key").upper(),
         "solution": clean("solution"),
-        "status": clean("status") or "borrador",
+        "status": normalize_status(clean("status")) or "pendiente",
         "difficulty": clean("difficulty") or None,
     }
     required = ["title", "stem", "option_a", "option_b", "option_c",
@@ -1428,16 +2065,22 @@ def _question_from_form(s, form):
         return None, "Completa título, enunciado, las cinco opciones y la solución."
     if data["answer_key"] not in ANSWER_KEYS:
         return None, "La clave debe ser una letra de la A a la E."
-    if data["status"] not in QUESTION_STATUSES:
-        return None, "El estado debe ser borrador o publicada."
+    if clean("status") and normalize_status(clean("status")) is None:
+        return None, "El estado debe ser pendiente o aprobada."
     if data["difficulty"] and data["difficulty"] not in DIFFICULTIES:
         return None, "La dificultad debe ser fácil, media o difícil (o vacía)."
+    materia = s.get(Materia, form.get("materia_id", type=int) or -1)
     module = s.get(Module, form.get("module_id", type=int) or -1)
     chapter = s.get(Chapter, form.get("chapter_id", type=int) or -1)
+    if materia is None:
+        return None, "Elige la materia de la pregunta."
     if module is None or chapter is None:
         return None, "Elige módulo y capítulo del catálogo."
+    if module.materia_id != materia.id:
+        return None, "Ese módulo no pertenece a la materia elegida."
     if chapter.module_id != module.id:
         return None, "Ese capítulo no pertenece al módulo elegido."
+    data["materia_id"] = materia.id
     data["module_id"] = module.id
     data["chapter_id"] = chapter.id
     topic_new = clean("topic_new")
@@ -1480,13 +2123,16 @@ def admin_question_create():
     s = db()
     try:
         data, error = _question_from_form(s, request.form)
-        if error:
+        images, img_error = (None, None) if error else read_uploaded_images(
+            request.files)
+        if error or img_error:
             s.rollback()
-            flash(error, "error")
+            flash(error or img_error, "error")
             return redirect(url_for("admin_question_new"))
         question = Question(**data)
         s.add(question)
         s.flush()
+        apply_question_images(s, question, images, [])
         log_movimiento(s, admin_user(s), "crear_pregunta",
                        f"Creó la pregunta «{question.title}» "
                        f"({question.status}).")
@@ -1508,8 +2154,9 @@ def admin_question_detail(question_id):
         question = s.get(Question, question_id)
         if question is None:
             abort(404)
+        stats = question_stats(s, [question.id])[question.id]
         return render_template("admin_pregunta_detalle.html",
-                               question=question)
+                               question=question, stats=stats)
     finally:
         s.close()
 
@@ -1526,13 +2173,18 @@ def admin_question_edit(question_id):
             abort(404)
         if request.method == "POST":
             data, error = _question_from_form(s, request.form)
-            if error:
+            images, img_error = (None, None) if error else \
+                read_uploaded_images(request.files)
+            if error or img_error:
                 s.rollback()
-                flash(error, "error")
+                flash(error or img_error, "error")
                 return redirect(url_for("admin_question_edit",
                                         question_id=question.id))
             for key, value in data.items():
                 setattr(question, key, value)
+            remove_slots = [slot for slot in IMAGE_SLOTS
+                            if request.form.get(f"quitar_{slot}") == "1"]
+            apply_question_images(s, question, images, remove_slots)
             log_movimiento(s, admin_user(s), "editar_pregunta",
                            f"Editó la pregunta «{question.title}» "
                            f"({question.status}).")
@@ -1556,30 +2208,46 @@ def _set_question_status(question_id, status):
         question.status = status
         log_movimiento(
             s, admin_user(s),
-            "publicar_pregunta" if status == "publicada"
-            else "despublicar_pregunta",
-            f"{'Publicó' if status == 'publicada' else 'Despublicó'} la "
+            "aprobar_pregunta" if status == "aprobada"
+            else "desaprobar_pregunta",
+            f"{'Aprobó' if status == 'aprobada' else 'Desaprobó'} la "
             f"pregunta «{question.title}».")
         s.commit()
-        flash("Pregunta publicada." if status == "publicada"
-              else "Pregunta despublicada (quedó en borrador).", "ok")
+        flash("Pregunta aprobada: ya entra a examen y práctica."
+              if status == "aprobada"
+              else "Pregunta desaprobada (quedó pendiente).", "ok")
         return redirect(request.referrer or url_for("admin_questions"))
     finally:
         s.close()
 
 
+@app.route("/admin/preguntas/<int:question_id>/aprobar", methods=["POST"])
+@login_required
+@admin_required
+def admin_question_approve(question_id):
+    return _set_question_status(question_id, "aprobada")
+
+
+@app.route("/admin/preguntas/<int:question_id>/desaprobar", methods=["POST"])
+@login_required
+@admin_required
+def admin_question_unapprove(question_id):
+    return _set_question_status(question_id, "pendiente")
+
+
+# Alias viejos (publicar = aprobar, despublicar = desaprobar).
 @app.route("/admin/preguntas/<int:question_id>/publicar", methods=["POST"])
 @login_required
 @admin_required
 def admin_question_publish(question_id):
-    return _set_question_status(question_id, "publicada")
+    return _set_question_status(question_id, "aprobada")
 
 
 @app.route("/admin/preguntas/<int:question_id>/despublicar", methods=["POST"])
 @login_required
 @admin_required
 def admin_question_unpublish(question_id):
-    return _set_question_status(question_id, "borrador")
+    return _set_question_status(question_id, "pendiente")
 
 
 @app.route("/admin/preguntas/<int:question_id>/eliminar", methods=["POST"])
@@ -1596,6 +2264,12 @@ def admin_question_delete(question_id):
         s.query(AttemptQuestion).filter(
             AttemptQuestion.question_id == question.id).update(
             {"question_id": None}, synchronize_session=False)
+        s.query(QuestionReport).filter(
+            QuestionReport.question_id == question.id).update(
+            {"question_id": None}, synchronize_session=False)
+        s.query(QuestionImage).filter(
+            QuestionImage.question_id == question.id).delete(
+            synchronize_session=False)
         s.delete(question)
         log_movimiento(s, admin_user(s), "eliminar_pregunta",
                        f"Eliminó la pregunta «{title}». Los intentos "
@@ -1626,17 +2300,22 @@ def admin_import():
     report = None
     if request.method == "POST":
         report = _import_csv(request)
-    return render_template("admin_importar.html", report=report,
-                           columns=CSV_COLUMNS)
+    s = db()
+    try:
+        materias = (s.query(Materia)
+                    .order_by(Materia.sort, Materia.id).all())
+        return render_template("admin_importar.html", report=report,
+                               columns=CSV_COLUMNS, materias=materias)
+    finally:
+        s.close()
 
 
 def _import_csv(req):
     """Importa el CSV de 12 columnas. Errores por fila sin frenar el lote;
     duplicados por título+enunciado normalizados contra la BD y el lote;
     crea temas que falten. Devuelve el reporte para la plantilla."""
-    estado = (req.form.get("estado") or "borrador").strip()
-    if estado not in QUESTION_STATUSES:
-        estado = "borrador"
+    estado = normalize_status(req.form.get("estado")) or "pendiente"
+    materia_id = req.form.get("materia_id", type=int)
     upload = req.files.get("archivo")
     if upload is None or not upload.filename:
         return {"error": "Elige un archivo CSV.", "importadas": 0,
@@ -1654,12 +2333,19 @@ def _import_csv(req):
                 "importadas": 0, "duplicadas": [], "errores": []}
     s = db()
     try:
-        modules = {m.code.upper(): m for m in s.query(Module).all()}
+        materia = s.get(Materia, materia_id) if materia_id else None
+        if materia is None:
+            return {"error": "Elige la materia destino de la importación.",
+                    "importadas": 0, "duplicadas": [], "errores": []}
+        modules = {m.code.upper(): m for m in s.query(Module).filter(
+            Module.materia_id == materia.id).all()}
         chapters = {}
-        for chapter in s.query(Chapter).all():
+        for chapter in (s.query(Chapter).join(Module).filter(
+                Module.materia_id == materia.id).all()):
             chapters[(chapter.module_id, chapter.code.upper())] = chapter
         seen = {(normalize_text(q.title), normalize_text(q.stem))
-                for q in s.query(Question).all()}
+                for q in s.query(Question).filter(
+                    Question.materia_id == materia.id).all()}
         importadas = 0
         duplicadas = []
         errores = []
@@ -1681,8 +2367,8 @@ def _import_csv(req):
             module = modules.get(row["modulo"].upper())
             if module is None:
                 errores.append({"fila": fila, "motivo":
-                                f"Módulo «{row['modulo']}» no existe en el "
-                                f"catálogo."})
+                                f"Módulo «{row['modulo']}» no existe en la "
+                                f"materia {materia.nombre}."})
                 continue
             chapter = chapters.get((module.id, row["capitulo"].upper()))
             if chapter is None:
@@ -1701,17 +2387,19 @@ def _import_csv(req):
                 option_a=row["opcion_a"], option_b=row["opcion_b"],
                 option_c=row["opcion_c"], option_d=row["opcion_d"],
                 option_e=row["opcion_e"], answer_key=clave,
-                solution=row["solucion"], module_id=module.id,
-                chapter_id=chapter.id, topic_id=topic.id, status=estado))
+                solution=row["solucion"], materia_id=materia.id,
+                module_id=module.id, chapter_id=chapter.id,
+                topic_id=topic.id, status=estado))
             seen.add(key)
             importadas += 1
         log_movimiento(s, admin_user(s), "importar_csv",
-                       f"Importó CSV como {estado}: {importadas} "
-                       f"importada(s), {len(duplicadas)} duplicada(s), "
-                       f"{len(errores)} error(es).")
+                       f"Importó CSV a {materia.nombre} como {estado}: "
+                       f"{importadas} importada(s), {len(duplicadas)} "
+                       f"duplicada(s), {len(errores)} error(es).")
         s.commit()
-        return {"error": None, "estado": estado, "importadas": importadas,
-                "duplicadas": duplicadas, "errores": errores}
+        return {"error": None, "estado": estado, "materia": materia.nombre,
+                "importadas": importadas, "duplicadas": duplicadas,
+                "errores": errores}
     finally:
         s.close()
 
@@ -1728,19 +2416,246 @@ def admin_catalogs():
             result = []
             for row in rows:
                 total = s.query(Question).filter(model_fk == row.id).count()
-                publicadas = published_questions(s).filter(
+                aprobadas = approved_questions(s).filter(
                     model_fk == row.id).count()
                 result.append({"row": row, "total": total,
-                               "publicadas": publicadas})
+                               "aprobadas": aprobadas})
             return result
 
         return render_template(
-            "admin_catalogos.html",
+            "admin_catalogos.html", materias=catalogs["materias"],
+            modules=catalogs["modules"], chapters=catalogs["chapters"],
             module_rows=counts(Question.module_id, catalogs["modules"]),
             chapter_rows=counts(Question.chapter_id, catalogs["chapters"]),
             topic_rows=counts(Question.topic_id, catalogs["topics"]),
             outcome_rows=counts(Question.outcome_id, catalogs["outcomes"]),
             skill_rows=counts(Question.skill_id, catalogs["skills"]))
+    finally:
+        s.close()
+
+
+@app.route("/admin/catalogos/modulos", methods=["POST"])
+@login_required
+@admin_required
+def admin_module_create():
+    s = db()
+    try:
+        materia = s.get(Materia, request.form.get("materia_id", type=int)
+                        or -1)
+        code = (request.form.get("code") or "").strip()
+        title = (request.form.get("title") or "").strip()
+        if materia is None or not code or not title:
+            flash("Para crear un módulo elige materia y escribe código "
+                  "y título.", "error")
+            return redirect(url_for("admin_catalogs"))
+        exists = s.query(Module).filter(
+            Module.materia_id == materia.id,
+            func.upper(Module.code) == code.upper()).first()
+        if exists:
+            flash(f"Ya existe un módulo {code} en {materia.nombre}.",
+                  "error")
+            return redirect(url_for("admin_catalogs"))
+        sort = (s.query(func.max(Module.sort)).filter(
+            Module.materia_id == materia.id).scalar() or 0) + 1
+        module = Module(materia_id=materia.id, code=code, title=title,
+                        sort=sort)
+        s.add(module)
+        s.flush()
+        log_movimiento(s, admin_user(s), "crear_modulo",
+                       f"Creó el módulo {code} — {title} en "
+                       f"{materia.nombre}.")
+        s.commit()
+        flash(f"Módulo {code} creado en {materia.nombre}.", "ok")
+        return redirect(url_for("admin_catalogs"))
+    finally:
+        s.close()
+
+
+@app.route("/admin/catalogos/capitulos", methods=["POST"])
+@login_required
+@admin_required
+def admin_chapter_create():
+    s = db()
+    try:
+        module = s.get(Module, request.form.get("module_id", type=int)
+                       or -1)
+        code = (request.form.get("code") or "").strip()
+        title = (request.form.get("title") or "").strip()
+        if module is None or not code or not title:
+            flash("Para crear un capítulo elige módulo y escribe código "
+                  "y título.", "error")
+            return redirect(url_for("admin_catalogs"))
+        exists = s.query(Chapter).filter(
+            Chapter.module_id == module.id,
+            func.upper(Chapter.code) == code.upper()).first()
+        if exists:
+            flash(f"Ya existe un capítulo {code} en el módulo "
+                  f"{module.code}.", "error")
+            return redirect(url_for("admin_catalogs"))
+        sort = (s.query(func.max(Chapter.sort)).filter(
+            Chapter.module_id == module.id).scalar() or 0) + 1
+        chapter = Chapter(module_id=module.id, code=code, title=title,
+                          sort=sort)
+        s.add(chapter)
+        s.flush()
+        log_movimiento(s, admin_user(s), "crear_capitulo",
+                       f"Creó el capítulo {code} — {title} en "
+                       f"{module.materia.nombre} · {module.code}.")
+        s.commit()
+        flash(f"Capítulo {code} creado.", "ok")
+        return redirect(url_for("admin_catalogs"))
+    finally:
+        s.close()
+
+
+@app.route("/admin/catalogos/temas", methods=["POST"])
+@login_required
+@admin_required
+def admin_topic_create():
+    s = db()
+    try:
+        chapter = s.get(Chapter, request.form.get("chapter_id", type=int)
+                        or -1)
+        name = " ".join((request.form.get("name") or "").split())
+        if chapter is None or not name:
+            flash("Para crear un tema elige capítulo y escribe el nombre.",
+                  "error")
+            return redirect(url_for("admin_catalogs"))
+        exists = s.query(Topic).filter(
+            Topic.chapter_id == chapter.id,
+            func.lower(Topic.name) == name.lower()).first()
+        if exists:
+            flash(f"Ya existe el tema «{name}» en ese capítulo.", "error")
+            return redirect(url_for("admin_catalogs"))
+        topic = Topic(chapter_id=chapter.id, name=name)
+        s.add(topic)
+        s.flush()
+        log_movimiento(s, admin_user(s), "crear_tema",
+                       f"Creó el tema «{name}» en "
+                       f"{chapter.module.materia.nombre} · "
+                       f"{chapter.module.code} · {chapter.code}.")
+        s.commit()
+        flash(f"Tema «{name}» creado.", "ok")
+        return redirect(url_for("admin_catalogs"))
+    finally:
+        s.close()
+
+
+@app.route("/admin/alumnos")
+@login_required
+@admin_required
+def admin_alumnos():
+    s = db()
+    try:
+        users = s.query(User).order_by(User.name).all()
+        rows = []
+        for user in users:
+            attempts = s.query(Attempt).filter(
+                Attempt.user_id == user.id).all()
+            delivered = [a for a in attempts if a.status == "entregado"]
+            scores = [a.score_percent for a in delivered
+                      if a.score_percent is not None]
+            rows.append({
+                "user": user,
+                "materias": (s.query(Materia).join(UserMateria)
+                             .filter(UserMateria.user_id == user.id)
+                             .order_by(Materia.sort, Materia.id).all()),
+                "intentos": len(attempts),
+                "promedio": (round(sum(scores) / len(scores), 1)
+                             if scores else None),
+            })
+        return render_template("admin_alumnos.html", rows=rows)
+    finally:
+        s.close()
+
+
+@app.route("/admin/alumnos/<int:user_id>", methods=["GET", "POST"])
+@login_required
+@admin_required
+def admin_alumno_detail(user_id):
+    s = db()
+    try:
+        user = s.get(User, user_id)
+        if user is None:
+            abort(404)
+        materias = (s.query(Materia)
+                    .order_by(Materia.sort, Materia.id).all())
+        if request.method == "POST":
+            chosen = {int(m) for m in request.form.getlist("materia_ids")
+                      if m.isdigit()}
+            current = user_materia_ids(s, user.id)
+            added = [m for m in materias
+                     if m.id in chosen and m.id not in current]
+            removed = [m for m in materias
+                       if m.id in current and m.id not in chosen]
+            for materia in added:
+                s.add(UserMateria(user_id=user.id, materia_id=materia.id))
+            if removed:
+                s.query(UserMateria).filter(
+                    UserMateria.user_id == user.id,
+                    UserMateria.materia_id.in_([m.id for m in removed])
+                ).delete(synchronize_session=False)
+            if added or removed:
+                detail = f"Acceso a materias de {user.name}:"
+                if added:
+                    detail += (" habilitó "
+                               + ", ".join(m.nombre for m in added) + ";")
+                if removed:
+                    detail += (" quitó "
+                               + ", ".join(m.nombre for m in removed) + ";")
+                log_movimiento(s, admin_user(s), "acceso_materias", detail)
+            s.commit()
+            flash(f"Materias de {user.name} actualizadas.", "ok")
+            return redirect(url_for("admin_alumno_detail", user_id=user.id))
+        attempts = (s.query(Attempt).filter(Attempt.user_id == user.id)
+                    .order_by(Attempt.started_at.desc(), Attempt.id.desc())
+                    .all())
+        reportes = (s.query(QuestionReport)
+                    .filter(QuestionReport.user_id == user.id)
+                    .order_by(QuestionReport.created_at.desc(),
+                              QuestionReport.id.desc()).all())
+        return render_template(
+            "admin_alumno_detalle.html", user=user, materias=materias,
+            habilitadas=user_materia_ids(s, user.id), attempts=attempts,
+            reportes=reportes)
+    finally:
+        s.close()
+
+
+@app.route("/admin/reportes")
+@login_required
+@admin_required
+def admin_reportes():
+    s = db()
+    try:
+        reportes = (s.query(QuestionReport)
+                    .order_by(
+                        case((QuestionReport.estado == "pendiente", 0),
+                                  else_=1),
+                        QuestionReport.created_at.desc(),
+                        QuestionReport.id.desc())
+                    .limit(300).all())
+        return render_template("admin_reportes.html", reportes=reportes)
+    finally:
+        s.close()
+
+
+@app.route("/admin/reportes/<int:report_id>/atender", methods=["POST"])
+@login_required
+@admin_required
+def admin_reporte_atender(report_id):
+    s = db()
+    try:
+        reporte = s.get(QuestionReport, report_id)
+        if reporte is None:
+            abort(404)
+        reporte.estado = "atendido"
+        log_movimiento(s, admin_user(s), "atender_reporte",
+                       f"Marcó atendido el reporte sobre "
+                       f"«{reporte.snap_title}» de {reporte.user.name}.")
+        s.commit()
+        flash("Reporte marcado como atendido.", "ok")
+        return redirect(url_for("admin_reportes"))
     finally:
         s.close()
 
@@ -1853,7 +2768,8 @@ def admin_remove_admin(user_id):
 # se lee EN CADA PETICIÓN (nunca en import), igual que en las demás apps.
 def _zero_account_counts():
     return {"intentos": 0, "intentos_entregados": 0, "respuestas": 0,
-            "mejor_puntaje": None, "promedio_puntaje": None}
+            "mejor_puntaje": None, "promedio_puntaje": None,
+            "materias_habilitadas": 0, "reportes": 0}
 
 
 def find_local_user_by_central(s, central_id=None, email=None):
@@ -1888,6 +2804,10 @@ def student_account_counts(s, user):
         "mejor_puntaje": max(scores) if scores else None,
         "promedio_puntaje": (round(sum(scores) / len(scores), 1)
                              if scores else None),
+        "materias_habilitadas": s.query(UserMateria).filter(
+            UserMateria.user_id == user.id).count(),
+        "reportes": s.query(QuestionReport).filter(
+            QuestionReport.user_id == user.id).count(),
     }
 
 
@@ -1900,10 +2820,21 @@ def delete_student_account(s, user):
     attempt_ids = [a.id for a in s.query(Attempt).filter(
         Attempt.user_id == user.id).all()]
     if attempt_ids:
+        aq_ids = [r.id for r in s.query(AttemptQuestion).filter(
+            AttemptQuestion.attempt_id.in_(attempt_ids)).all()]
+        if aq_ids:
+            s.query(AttemptQuestionImage).filter(
+                AttemptQuestionImage.attempt_question_id.in_(aq_ids)
+            ).delete(synchronize_session=False)
         s.query(AttemptQuestion).filter(
             AttemptQuestion.attempt_id.in_(attempt_ids)).delete(
             synchronize_session=False)
     s.query(Attempt).filter(Attempt.user_id == user.id).delete(
+        synchronize_session=False)
+    s.query(QuestionReport).filter(
+        QuestionReport.user_id == user.id).delete(
+        synchronize_session=False)
+    s.query(UserMateria).filter(UserMateria.user_id == user.id).delete(
         synchronize_session=False)
     s.query(Movimiento).filter(Movimiento.admin_id == user.id).update(
         {"admin_id": None}, synchronize_session=False)
@@ -1938,8 +2869,10 @@ def internal_cuenta_resumen():
                     "se_borra": [], "se_conserva": []}
         return {"exists": True, "name": user.name,
                 "counts": student_account_counts(s, user),
-                "se_borra": ["intentos de simulado y práctica",
-                             "respuestas y resultados"],
+                "se_borra": ["intentos de examen y práctica",
+                             "respuestas y resultados",
+                             "materias habilitadas",
+                             "reportes de error"],
                 "se_conserva": ["preguntas y catálogos (banco)",
                                 "auditoría de movimientos"]}
     finally:

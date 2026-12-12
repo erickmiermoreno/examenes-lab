@@ -2,31 +2,37 @@
 {% block content %}
 <p><a href="/admin/preguntas">← Preguntas</a></p>
 <h1>{{ question.title }}</h1>
-<p class="muted">{{ question.module.label }} · {{ question.chapter.label }} · Tema: {{ question.topic.name }}
+<p class="muted">{{ question.materia.nombre }} · {{ question.module.label }} · {{ question.chapter.label }} · Tema: {{ question.topic.name }}
 {% if question.outcome %} · Outcome: {{ question.outcome.code }}{% endif %}
 {% if question.skill %} · Skill: {{ question.skill.code }}{% endif %}
 {% if question.difficulty %} · Dificultad: {{ question.difficulty }}{% endif %}
-· {% if question.status == 'publicada' %}<span class="badge ok">Publicada</span>{% else %}<span class="badge">Borrador</span>{% endif %}
+· {% if question.status == 'aprobada' %}<span class="badge ok">Aprobada</span>{% else %}<span class="badge">Pendiente de aprobar</span>{% endif %}
 {% if question.is_test_data %} <span class="badge">dato de prueba</span>{% endif %}</p>
+<p class="muted">Estadística: {% if stats.veces %}salió {{ stats.veces }} vez/veces en intentos entregados · {{ stats.acierto }}% de acierto{% else %}todavía no sale en intentos entregados (—){% endif %}.</p>
 
 <div class="card">
 <h2 style="border:0;margin-top:0">Vista previa (como la ve el alumno)</h2>
 <div>{{ question.stem }}</div>
+{% if 'enunciado' in question.image_slots() %}<img class="qimg" src="/pregunta/{{ question.id }}/imagen/enunciado" alt="Imagen del enunciado">{% endif %}
 {% for letter, text in question.options() %}
 <p class="option {% if letter == question.answer_key %}correct{% endif %}">
 <strong>{{ letter }}.</strong> {{ text }}
-{% if letter == question.answer_key %} <span class="badge ok">clave</span>{% endif %}</p>
+{% if letter == question.answer_key %} <span class="badge ok">clave</span>{% endif %}
+{% set slot = 'opcion_' + letter|lower %}
+{% if slot in question.image_slots() %}<img class="qimg" src="/pregunta/{{ question.id }}/imagen/{{ slot }}" alt="Imagen de la opción {{ letter }}">{% endif %}
+</p>
 {% endfor %}
 <h3>Solución</h3>
 <div>{{ question.solution }}</div>
+{% if 'solucion' in question.image_slots() %}<img class="qimg" src="/pregunta/{{ question.id }}/imagen/solucion" alt="Imagen de la solución">{% endif %}
 </div>
 
 <div class="nav-row">
 <a href="/admin/preguntas/{{ question.id }}/editar">Editar</a>
-{% if question.status == 'publicada' %}
-<form method="post" action="/admin/preguntas/{{ question.id }}/despublicar" class="inline"><button class="secondary">Despublicar</button></form>
+{% if question.status == 'aprobada' %}
+<form method="post" action="/admin/preguntas/{{ question.id }}/desaprobar" class="inline"><button class="secondary">Desaprobar</button></form>
 {% else %}
-<form method="post" action="/admin/preguntas/{{ question.id }}/publicar" class="inline"><button>Publicar</button></form>
+<form method="post" action="/admin/preguntas/{{ question.id }}/aprobar" class="inline"><button>Aprobar</button></form>
 {% endif %}
 <form method="post" action="/admin/preguntas/{{ question.id }}/eliminar" class="inline"
   onsubmit="return confirm('¿Eliminar esta pregunta? Los intentos existentes conservan su foto.')">

@@ -3,26 +3,51 @@
 <h1>Administrador · Exámenes</h1>
 <p><a href="/admin/preguntas">Preguntas</a> · <a href="/admin/preguntas/nueva">Nueva pregunta</a> ·
 <a href="/admin/importar">Importar CSV</a> · <a href="/admin/catalogos">Catálogos</a> ·
-<a href="/admin/intentos">Intentos de alumnos</a> · <a href="/admin/movimientos">Movimientos (auditoría)</a></p>
+<a href="/admin/alumnos">Alumnos</a> · <a href="/admin/intentos">Intentos de alumnos</a> ·
+<a href="/admin/reportes">Reportes de error{% if counts.reportes_pendientes %} ({{ counts.reportes_pendientes }} pendiente(s)){% endif %}</a> ·
+<a href="/admin/movimientos">Movimientos (auditoría)</a></p>
 
 <div class="card">
 <table>
-<tr><th>Preguntas publicadas</th><td>{{ counts.publicadas }}</td><th>Borradores</th><td>{{ counts.borradores }}</td></tr>
-<tr><th>Módulos</th><td>{{ counts.modulos }}</td><th>Capítulos</th><td>{{ counts.capitulos }}</td></tr>
-<tr><th>Temas</th><td>{{ counts.temas }}</td><th>Outcomes / Skills</th><td>{{ counts.outcomes }} / {{ counts.skills }}</td></tr>
+<tr><th>Preguntas aprobadas</th><td>{{ counts.aprobadas }}</td><th>Pendientes de aprobar</th><td>{{ counts.pendientes }}</td></tr>
+<tr><th>Materias</th><td>{{ counts.materias }}</td><th>Módulos / Capítulos / Temas</th><td>{{ counts.modulos }} / {{ counts.capitulos }} / {{ counts.temas }}</td></tr>
+<tr><th>Outcomes / Skills</th><td>{{ counts.outcomes }} / {{ counts.skills }}</td><th>Reportes pendientes</th><td>{{ counts.reportes_pendientes }}</td></tr>
 <tr><th>Intentos</th><td>{{ counts.intentos }} ({{ counts.entregados }} entregados)</td><th>Usuarios locales</th><td>{{ counts.alumnos }}</td></tr>
 </table>
 </div>
 
-<h2>Ajustes del simulado FM</h2>
+<h2>Materias</h2>
 <div class="card">
-<form method="post" action="/admin/ajustes">
-<div class="grid">
-<label>Preguntas por simulado<input name="simulado_preguntas" type="number" min="1" max="200" value="{{ preguntas_cfg }}" required></label>
-<label>Minutos por simulado<input name="simulado_minutos" type="number" min="1" max="600" value="{{ minutos_cfg }}" required></label>
+{% if materia_rows %}
+<table><tr><th>Materia</th><th>Estado</th><th>Modo examen</th><th>Aprobadas</th><th>Pendientes</th><th>Alumnos habilitados</th><th>Acciones</th></tr>
+{% for row in materia_rows %}
+<tr><td><strong>{{ row.materia.nombre }}</strong>{% if row.materia.descripcion %}<br><span class="muted">{{ row.materia.descripcion }}</span>{% endif %}</td>
+<td>{% if row.materia.activa %}<span class="badge ok">Activa</span>{% else %}<span class="badge bad">Inactiva</span>{% endif %}</td>
+<td>{{ row.materia.exam_preguntas }} preguntas / {{ row.materia.exam_minutos }} min</td>
+<td>{{ row.aprobadas }}</td><td>{{ row.pendientes }}</td><td>{{ row.alumnos }}</td>
+<td><a href="/admin/materias/{{ row.materia.id }}/editar">Editar</a> ·
+<a href="/admin/preguntas?materia_id={{ row.materia.id }}">Preguntas</a> ·
+<a href="/admin/exportar.csv?materia_id={{ row.materia.id }}">Exportar CSV</a>
+<form method="post" action="/admin/materias/{{ row.materia.id }}/eliminar" class="inline"
+  onsubmit="return confirm('¿Eliminar esta materia? Solo se puede si no tiene preguntas ni intentos.')">
+<button class="danger">Eliminar</button></form></td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">Todavía no hay materias. Crea la primera abajo.</p>{% endif %}
 </div>
-<p class="muted">Si el banco publicado tiene menos preguntas que las configuradas, el simulado usa las que haya y avisa al alumno.</p>
-<button>Guardar ajustes</button>
+
+<h3>Nueva materia</h3>
+<div class="card">
+<form method="post" action="/admin/materias">
+<div class="grid">
+<label>Nombre<input name="nombre" required placeholder="P. ej. Exam P (SOA)"></label>
+<label>Orden<input name="sort" type="number" value="0"></label>
+<label>Preguntas del modo examen<input name="exam_preguntas" type="number" min="1" max="200" value="{{ preguntas_def }}" required></label>
+<label>Minutos del modo examen<input name="exam_minutos" type="number" min="1" max="600" value="{{ minutos_def }}" required></label>
+</div>
+<label>Descripción<textarea name="descripcion" rows="2"></textarea></label>
+<label style="font-weight:400"><input type="checkbox" name="activa" value="1" checked> Activa (visible para los alumnos)</label>
+<p class="muted">Si el banco aprobado tiene menos preguntas que las configuradas, el examen usa las que haya y avisa al alumno. Los módulos y capítulos de la materia se crean en Catálogos.</p>
+<button>Crear materia</button>
 </form>
 </div>
 
@@ -31,7 +56,7 @@
 {% if users %}
 <table><tr><th>Nombre</th><th>Correo</th><th>Celular</th><th>Rol</th><th></th></tr>
 {% for u in users %}
-<tr><td>{{ u.name }}{% if u.is_test_data %} <span class="badge">prueba</span>{% endif %}</td>
+<tr><td><a href="/admin/alumnos/{{ u.id }}">{{ u.name }}</a>{% if u.is_test_data %} <span class="badge">prueba</span>{% endif %}</td>
 <td>{{ u.email or '—' }}</td><td>{{ u.phone or '—' }}</td>
 <td>{% if u.is_owner %}<span class="badge ok">Dueño</span>{% elif u.is_admin %}<span class="badge ok">Administrador</span>{% else %}Alumno{% endif %}</td>
 <td>{% if me and me.is_owner and not u.is_owner %}
@@ -42,6 +67,6 @@
 {% endif %}{% endif %}</td></tr>
 {% endfor %}</table>
 {% else %}<p class="muted">Todavía no hay usuarios locales. Aparecen cuando alguien entra desde el Laboratorio.</p>{% endif %}
-<p class="muted">Solo el dueño (ADMIN_EMAIL) puede dar o quitar administradores.</p>
+<p class="muted">Solo el dueño (ADMIN_EMAIL) puede dar o quitar administradores. Las materias de cada alumno se habilitan en <a href="/admin/alumnos">Alumnos</a>.</p>
 </div>
 {% endblock %}

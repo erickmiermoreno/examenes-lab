@@ -1,9 +1,11 @@
-# Exámenes AMAT (examenes-lab) — simuladores y práctica SOA
+# Exámenes AMAT (examenes-lab) — exámenes y práctica por materia
 
-Simulador de exámenes SOA (piloto: Exam FM) y práctica por capítulo/tema
-del Laboratorio AMAT. **Construido en local el 2026-12-11; todavía NO
-está desplegado** (sin repo, sin DNS, sin servicio en el VPS). Destino
-previsto: **examenes.lab.amat.mx**.
+Plataforma de exámenes del Laboratorio AMAT. **En vivo desde el
+2026-12-12** en **https://examenes.lab.amat.mx** (VPS propio, puerto
+8006, repo privado `examenes-lab`). La tarjeta del portal se ve apagada
+para todos mientras no se lance a alumnos; el acceso real lo gobierna
+el interruptor `app_examenes` del portal y, dentro de la app, las
+materias habilitadas por alumno.
 
 ## Origen: rescate híbrido
 
@@ -26,98 +28,149 @@ Auditoría previa: `~/workspace/proactivity/auditoria-simulador-soa.md`
   opciones, clave, solución, clasificación) y se carga por el CSV de
   esta app en un solo archivo.
 
-## Reglas
+## Modelo (desde el 2026-12-12)
 
-- **Banco clasificado**: cada pregunta lleva módulo/capítulo/tema, clave
-  A–E, solución, estado `borrador`/`publicada`, dificultad opcional y
-  outcome/skill opcionales. Solo las **publicadas** entran a simulados
-  y prácticas.
-- **Simulado FM**: selección aleatoria **sin reemplazo** (`SystemRandom`)
-  de las publicadas; por defecto **30 preguntas / 150 minutos**,
-  configurable por el admin en `/admin` (tabla `settings`). Si hay menos
-  publicadas que las configuradas, usa las que haya y **avisa** antes y
-  en el examen. El intento es persistente en servidor con `expires_at`
-  de servidor: temporizador visible con auto-entrega al llegar a cero, y
-  al consultar/actuar sobre un intento vencido se entrega solo. Una
-  pregunta por vez (`?q=posición`), responder/cambiar/dejar en blanco,
-  marcar (flag), navegación anterior/siguiente y resumen clicable
-  (contestadas/marcadas/blanco). Entregar con blancos o marcadas pide
-  confirmación (JS y, sin JS, pantalla de confirmación con `confirm=1`).
-  Se puede retomar el mismo intento en curso; el tiempo lo manda el
-  servidor, no el navegador.
-- **Práctica** por capítulo o tema, sin temporizador, con número de
-  preguntas validado contra las publicadas disponibles.
-  **Retroalimentación inmediata (decisión documentada)**: al comprobar
-  una pregunta, esa respuesta **se bloquea** y se muestra
-  correcta/incorrecta con la solución; puede seguir navegando a las
-  demás. Terminar con preguntas sin comprobar pide confirmación.
-- **Snapshot por intento**: cada intento guarda foto de
-  título/enunciado/opciones/clave/solución/módulo/capítulo/tema, así los
-  resultados sobreviven a que la pregunta se edite o se elimine
-  (`question_id` queda en NULL).
-- **Resultados**: total, correctas, %, desglose por módulo/capítulo/tema
-  (correctas/total, %, banda Bajo <60 / Intermedio 60–<80 / Alto ≥80,
-  aviso de muestra pequeña con menos de 5) y revisión pregunta por
-  pregunta con tu respuesta, la clave y la solución. Historial propio;
-  nadie ve intentos ajenos (404), salvo el admin en `/admin/intentos`.
+- **Materias**: cada materia tiene su propio banco y su configuración
+  de modo examen (preguntas/minutos). El alumno ve **todas** las
+  materias activas en `/mis-examenes`; las que no tiene habilitadas se
+  ven apagadas («Sin acceso — Pregunta cómo desbloquearla», sin enlace)
+  y la URL directa devuelve 403. Admin/dueño entran a todas. El admin
+  crea/edita/activa/desactiva materias en `/admin` (eliminar solo sin
+  preguntas ni intentos) y habilita materias por alumno en
+  `/admin/alumnos`. Los códigos de módulo son únicos **por materia**;
+  módulos/capítulos/temas se crean en `/admin/catalogos`.
+- **Aprobación de reactivos**: cada pregunta entra **pendiente** (CSV o
+  manual; el admin puede aprobar directo al importar/crear) y solo las
+  **aprobadas** entran a examen/práctica. Sin revisión entre creadores:
+  cualquier admin aprueba con vista previa (KaTeX + imágenes) y
+  clasificación visibles, individual o en lote («Aprobar todas las
+  pendientes del filtro»). Estados viejos `borrador`/`publicada` se
+  aceptan en formularios y se traducen a pendiente/aprobada.
+- **Imágenes** opcionales en enunciado, cada opción (A–E) y solución:
+  PNG/JPEG/GIF/WebP validadas por magic bytes, máx. 5 MB, guardadas en
+  la base (`question_images`). El CSV no lleva imágenes. Se sirven en
+  `/pregunta/<id>/imagen/<slot>` (admin siempre; alumno solo aprobada +
+  materia habilitada) y cada intento guarda su foto
+  (`attempt_question_images`, servida solo al dueño del intento o
+  admin), así los resultados sobreviven a editar/borrar la pregunta.
+- **Modo examen** (`/materia/<id>`): selección aleatoria **sin
+  reemplazo** (`SystemRandom`) de las aprobadas de la materia;
+  preguntas/minutos de la materia (Exam FM: 30/150). Si hay menos
+  aprobadas que las configuradas, usa las que haya y **avisa**. Intento
+  persistente en servidor con `expires_at` de servidor: temporizador
+  visible con auto-entrega a cero, y al consultar/actuar vencido se
+  entrega solo.
+- **Modo práctica**: el alumno elige **uno o varios temas**
+  (checkboxes por capítulo, con conteo de aprobadas), número de
+  preguntas y tiempo **ilimitado o cuenta regresiva** (1–600 min).
+  Misma mecánica que el examen y **retroalimentación solo al final**,
+  en resultados (decisión de Erick 2026-12-12; se eliminó la
+  comprobación inmediata).
+- **Mecánica del intento** (ambos modos): una pregunta por vez
+  (`?q=posición`), responder/cambiar/**desmarcar** («Desmarcar la
+  respuesta», deja en blanco), marcar (flag), navegación
+  anterior/siguiente y resumen clicable. Entregar con blancos o
+  marcadas pide confirmación (JS y, sin JS, pantalla con `confirm=1`).
+  Se puede retomar el intento en curso; el tiempo lo manda el servidor.
+  `kind` sigue siendo `simulado`/`practica` por dentro; las etiquetas
+  visibles son «Modo examen»/«Modo práctica» y el detalle incluye la
+  materia. Las rutas viejas `/simulado/iniciar` y `/practica/iniciar`
+  quedan como compatibilidad sobre la materia por defecto.
+- **Snapshot por intento**: foto de materia/título/enunciado/opciones/
+  clave/solución/clasificación e imágenes; editar o eliminar la
+  pregunta no altera históricos (`question_id` queda en NULL).
+- **Resultados**: total, correctas, %, desglose por módulo/capítulo/
+  tema (banda Bajo <60 / Intermedio 60–<80 / Alto ≥80, muestra pequeña
+  <5) y revisión pregunta por pregunta con tu respuesta, la clave, la
+  solución y las imágenes. Desde ahí el alumno puede **reportar un
+  error** por pregunta; el admin los ve en `/admin/reportes`
+  (pendientes primero, enlace a editar, «Marcar atendido»).
+  Historial propio; nadie ve intentos ajenos (404), salvo el admin.
+- **Estadística por reactivo** en lista y detalle admin: veces que
+  salió en intentos entregados y % de acierto («—» sin datos).
 - **KaTeX**: fórmulas en LaTeX entre `$...$` o `$$...$$` (también
   `\(...\)` y `\[...\]`), renderizadas en el navegador con el CDN
-  oficial de KaTeX + auto-render. El contenido de preguntas **nunca** se
-  marca como HTML seguro: Jinja escapa todo (el HTML crudo se ve como
-  texto) y la vista previa en vivo del admin usa `textContent` + KaTeX.
-- **Importación CSV** (`/admin/importar`): 12 columnas exactas
+  oficial. El contenido de preguntas **nunca** se marca como HTML
+  seguro: Jinja escapa todo y la vista previa en vivo usa
+  `textContent` + KaTeX.
+- **Importación CSV** (`/admin/importar`): se elige la **materia
+  destino**; 12 columnas exactas
   `titulo,enunciado,opcion_a,opcion_b,opcion_c,opcion_d,opcion_e,clave,solucion,modulo,capitulo,tema`.
-  Acepta archivos grandes (hasta 25 MB, **sin tope de 100 filas**),
-  `utf-8-sig`, valida encabezados/fila/campos/clave y que
-  módulo/capítulo existan, crea el tema si falta, reporta errores por
-  fila sin frenar el lote, detecta duplicados por título+enunciado
-  normalizados contra la BD y dentro del lote, y deja elegir el estado
-  destino (publicada/borrador). Plantilla descargable con solo los
-  encabezados.
-- **Auditoría** (`/admin/movimientos`, recientes primero): crear/editar/
-  eliminar/publicar/despublicar pregunta, importar CSV, ajustes del
-  simulado y dar/quitar administradores.
+  Hasta 25 MB, **sin tope de 100 filas**, `utf-8-sig`; módulo/capítulo
+  se resuelven dentro de la materia, crea el tema si falta, errores por
+  fila sin frenar el lote, duplicados por título+enunciado normalizados
+  **dentro de la materia**, estado destino pendiente/aprobada.
+  Plantilla descargable con solo encabezados. **Exportación**
+  (`/admin/exportar.csv?materia_id=<id>[&estado=...]`): mismas 12
+  columnas, UTF-8 con BOM para Excel.
+- **Admin alumnos** (`/admin/alumnos`): lista con materias habilitadas,
+  intentos y promedio; detalle con toggle de materias, historial con
+  enlace a resultados y reportes que ha hecho.
+- **Auditoría** (`/admin/movimientos`, recientes primero): materias,
+  catálogos, crear/editar/eliminar/aprobar/desaprobar pregunta,
+  aprobación en lote (con conteo), importar CSV, acceso a materias,
+  atender reportes y dar/quitar administradores.
 - Entrada única por el portal (lab.amat.mx) con sesión compartida
   `*.lab.amat.mx` (12 h); guardia por app con clave **`examenes`**
-  (`apps["examenes"]` en la sesión; apagado = 403 salvo dueño/admin y
-  rutas necesarias: login/registro/salir/salud/static/internos). Login
-  local solo como respaldo de emergencia colapsado; `/registro` redirige
-  al portal. Teléfonos en E.164 con el bloque canónico de Academia.
+  (`apps["examenes"]`; apagado = 403 salvo dueño/admin y rutas
+  necesarias). Login local solo como respaldo de emergencia colapsado;
+  `/registro` redirige al portal. Teléfonos en E.164 con el bloque
+  canónico de Academia.
 - Erick (`ADMIN_EMAIL`) es dueño único: solo él da/quita
   administradores, y es administrador efectivo aunque su `is_admin`
   local sea False.
 - Endpoints internos para el portal (`X-Internal-Token`, mismo patrón
   que Academia): `GET /internal/cuenta/resumen` (intentos, entregados,
-  respuestas, mejor/promedio puntaje) y `POST /internal/cuenta/eliminar`
-  (borra cuenta local + intentos/respuestas; nunca preguntas ni
-  catálogos; la auditoría se conserva).
+  respuestas, mejor/promedio puntaje, materias habilitadas, reportes)
+  y `POST /internal/cuenta/eliminar` (borra cuenta local + intentos/
+  respuestas/imágenes snapshot + materias habilitadas + reportes;
+  nunca preguntas ni catálogos; la auditoría se conserva).
 - Fechas guardadas en UTC y mostradas en hora de México (CDMX). Diseño
   AMAT: Inter, encabezado blanco con línea roja de 3px, #1A1A1A /
-  #F45355 / #F6F6F7.
+  #F45355 / #F6F6F7. La tabla `settings` ya no configura el examen
+  (cada materia trae lo suyo); sus valores viejos solo sirven como
+  defaults de materia nueva.
 
 ## Datos semilla de prueba
 
 `seed_data.py` trae los catálogos reales (3 módulos, 7 capítulos,
-14 outcomes, 72 skills) y las 12 preguntas reales del CSV de ejemplo del
-repo original. `python seed.py` es **idempotente**: actualiza catálogos
-por código y no duplica preguntas. Los catálogos no son dato de prueba;
-las 12 preguntas quedan **publicadas** pero marcadas
-`is_test_data=True` (semilla de prueba: despublicar/eliminar cuando se
-cargue el banco real). También crea la cuenta local del dueño y un
-alumno de prueba (`alumno.prueba@amat.mx` / `Prueba123`), como en
-Academia. Con solo 12 publicadas, el simulado avisa que trae 12 de 30.
+14 outcomes, 72 skills) y las 12 preguntas reales del CSV de ejemplo.
+`python seed.py` es **idempotente**: crea la materia **Exam FM (SOA)**
+(30 preguntas/150 min) si falta, asigna módulos y preguntas a esa
+materia, actualiza catálogos por código y no duplica preguntas. Los
+catálogos no son dato de prueba; las 12 preguntas quedan **aprobadas**
+pero marcadas `is_test_data=True` (semilla de prueba:
+desaprobar/eliminar cuando se cargue el banco real). También crea la
+cuenta local del dueño; el alumno de prueba
+(`alumno.prueba@amat.mx` / `Prueba123`, con Exam FM habilitada) solo
+con `SEED_TEST_STUDENT=1`. Con solo 12 aprobadas, el examen avisa que
+trae 12 de 30.
+
+## Migración de producción
+
+`migracion.sql`: pasar del esquema anterior (sin materias, estados
+borrador/publicada, `modules.code` único global) al actual. Crea
+`materias`, `user_materias`, `question_images`,
+`attempt_question_images`, `question_reports`; agrega
+`modules.materia_id`, `questions.materia_id`, `attempts.materia_id`,
+`attempts.snap_materia`; crea Exam FM (respetando la configuración
+vieja de `settings` si existía) y asigna módulos/preguntas/intentos;
+convierte estados; deja el único de módulos en `(materia_id, code)`.
+Se corre **una vez**, con el servicio detenido. `user_materias` queda
+vacía a propósito: el admin habilita Exam FM a cada alumno.
 
 ## Correr en local
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python seed.py     # catálogos + 12 preguntas semilla (una vez)
+.venv/bin/python seed.py     # materia + catálogos + 12 preguntas (una vez)
 .venv/bin/python app.py      # http://localhost:5000
 ```
 
 SQLite local (`examenes.db`); en producción PostgreSQL vía
 `DATABASE_URL`. `Base.metadata.create_all` corre al arrancar: crea
-tablas nuevas, pero no agrega columnas a tablas existentes.
+tablas nuevas, pero no agrega columnas a tablas existentes (para eso
+está `migracion.sql`).
 
 ## Configuración
 
@@ -133,20 +186,12 @@ Variables de entorno (ver `.env.example`; nunca en git): `DATABASE_URL`,
 python -m pytest tests/ -v
 ```
 
-## Despliegue (pendiente, no hacer sin aprobación de Erick)
+## Despliegue
 
-1. Crear el repo nuevo (p. ej. `examenes-lab`) y subir este directorio.
-2. VPS: base PostgreSQL y usuario propios, servicio systemd sugerido en
-   el **puerto 8006** (8001–8004 las primeras apps, 8005 Academia),
-   Nginx + HTTPS para **examenes.lab.amat.mx**, variables en
-   `/etc/amat/*.env`, `chmod 644` a los archivos sincronizados antes de
-   reiniciar (lección de despliegue al VPS).
-3. DNS: registro A `examenes.lab` → IP del VPS en Wix.
-4. Portal: la tarjeta ya tiene el interruptor `app_examenes`; verificar
-   que la sesión ponga `apps["examenes"]` y que la tarjeta enlace a
-   https://examenes.lab.amat.mx.
-5. Correr `python seed.py` **una sola vez** a mano al crear la base
-   (nunca en el startCommand), verificar login SSO/guardia y cargar el
-   banco real por CSV cuando esté auditada la matriz de 461.
-6. `render.yaml` queda solo como referencia alternativa (Render ya no
-   es el destino; plan `basic-256mb` para bases nuevas).
+En vivo en el VPS (DigitalOcean `amat-lab`, servicio `amat-examenes`,
+puerto 8006, Nginx + Let's Encrypt para examenes.lab.amat.mx).
+Desplegar = sincronizar archivos al VPS por rsync, `chmod 644`,
+reiniciar el servicio y verificar 200; el push a GitHub es respaldo
+(snapshot), no despliega. `render.yaml` queda solo como referencia
+alternativa (Render ya no es el destino; plan `basic-256mb` para bases
+nuevas).

@@ -1,15 +1,19 @@
-"""Pruebas de Exámenes AMAT (simulador FM + práctica).
+"""Pruebas de Exámenes AMAT (materias, modo examen y modo práctica).
 Uso:  python -m pytest tests/ -v
 Cubre SSO (crea/vincula), guardia apps['examenes'] y dueño/admin,
-login de respaldo y /registro, seed idempotente con catálogos y las 12
-preguntas semilla, CRUD/filtros/publicar preguntas, importación CSV
-(válido/errores/duplicados/tema nuevo/estado/plantilla/>100 filas),
-selección aleatoria sin duplicados y con menos de 30, intento completo
-(responder/marcar/blanco/resumen/confirmación/entregar/resultados con
-bandas por tema), vencido con auto-entrega, retomar el mismo intento,
-práctica por tema con retroalimentación inmediata y bloqueo, historial
-y intentos ajenos, admin (intentos/catálogos/movimientos/ajustes),
-endpoints internos y escape HTML + KaTeX.
+login de respaldo y /registro, seed idempotente (materia Exam FM,
+catálogos y las 12 preguntas semilla aprobadas), materias apagadas sin
+acceso y habilitación por alumno, CRUD/filtros/aprobación individual y
+en lote, imágenes (válida/inválida/>5MB/snapshot), importación CSV por
+materia (válido/errores/duplicados/tema nuevo/estado/plantilla/>100
+filas) y exportación, selección aleatoria sin duplicados y con menos
+de 30, intento completo (responder/marcar/desmarcar/blanco/resumen/
+confirmación/entregar/resultados con bandas por tema), vencido con
+auto-entrega, retomar el mismo intento, práctica multi-tema con y sin
+temporizador y sin retroalimentación inmediata, reportar error y
+atenderlo, admin alumnos y toggle de materias, estadística por
+reactivo, historial y intentos ajenos, admin (materias/catálogos/
+intentos/movimientos), endpoints internos y escape HTML + KaTeX.
 """
 import io
 import os
@@ -23,9 +27,10 @@ import app as appmod  # noqa: E402
 import seed  # noqa: E402
 import seed_data  # noqa: E402
 from app import (  # noqa: E402
-    Attempt, AttemptQuestion, Base, Chapter, Module, Movimiento, Outcome,
-    Question, Session, Setting, Skill, Topic, User, band_for, breakdown,
-    engine, normalize_phone, set_setting, utcnow,
+    Attempt, AttemptQuestion, AttemptQuestionImage, Base, Chapter, Materia,
+    Module, Movimiento, Outcome, Question, QuestionImage, QuestionReport,
+    Session, Skill, Topic, User, UserMateria, band_for, breakdown, engine,
+    normalize_phone, utcnow,
 )
 
 OWNER_EMAIL = appmod.app.config["ADMIN_EMAIL"]
@@ -51,11 +56,18 @@ def make_user(email=None, phone=None, name="Prueba", is_admin=False,
     return uid
 
 
-def make_catalog():
-    """M1 con C1/Tasas y C2/Anualidades; devuelve ids."""
+def make_catalog(nombre="Exam FM (SOA)", habilitar=True):
+    """Materia con M1 (C1/Tasas, C2/Anualidades) y M2/C3; devuelve ids.
+    Por defecto habilita la materia a los usuarios ya existentes para
+    que los flujos viejos sigan entrando."""
     s = Session()
-    m1 = Module(code="M1", title="Módulo 1", sort=1)
-    m2 = Module(code="M2", title="Módulo 2", sort=2)
+    materia = Materia(nombre=nombre, descripcion="Materia de prueba",
+                      activa=True, exam_preguntas=30, exam_minutos=150,
+                      sort=1)
+    s.add(materia)
+    s.flush()
+    m1 = Module(materia_id=materia.id, code="M1", title="Módulo 1", sort=1)
+    m2 = Module(materia_id=materia.id, code="M2", title="Módulo 2", sort=2)
     s.add_all([m1, m2])
     s.flush()
     c1 = Chapter(module_id=m1.id, code="C1", title="Valor del dinero", sort=1)
@@ -66,14 +78,17 @@ def make_catalog():
     t1 = Topic(chapter_id=c1.id, name="Interés compuesto")
     t2 = Topic(chapter_id=c2.id, name="Anualidades vencidas")
     s.add_all([t1, t2])
+    if habilitar:
+        for user in s.query(User).all():
+            s.add(UserMateria(user_id=user.id, materia_id=materia.id))
     s.commit()
-    ids = {"m1": m1.id, "m2": m2.id, "c1": c1.id, "c2": c2.id, "c3": c3.id,
-           "t1": t1.id, "t2": t2.id}
+    ids = {"materia": materia.id, "m1": m1.id, "m2": m2.id, "c1": c1.id,
+           "c2": c2.id, "c3": c3.id, "t1": t1.id, "t2": t2.id}
     s.close()
     return ids
 
 
-def make_questions(n, ids, chapter="c1", topic="t1", status="publicada",
+def make_questions(n, ids, chapter="c1", topic="t1", status="aprobada",
                    prefix="P", key="A", stem=None):
     s = Session()
     module_id = ids["m1"] if chapter in ("c1", "c2") else ids["m2"]
@@ -83,8 +98,8 @@ def make_questions(n, ids, chapter="c1", topic="t1", status="publicada",
             title=f"{prefix} {i}", stem=stem or f"Enunciado {prefix} {i}: $x^{i}$",
             option_a="1", option_b="2", option_c="3", option_d="4",
             option_e="5", answer_key=key, solution=f"Solución {prefix} {i}",
-            module_id=module_id, chapter_id=ids[chapter],
-            topic_id=ids[topic], status=status)
+            materia_id=ids["materia"], module_id=module_id,
+            chapter_id=ids[chapter], topic_id=ids[topic], status=status)
         s.add(q)
         s.flush()
         qids.append(q.id)
@@ -93,12 +108,15 @@ def make_questions(n, ids, chapter="c1", topic="t1", status="publicada",
     return qids
 
 
-def set_config(preguntas=None, minutos=None):
+def set_config(preguntas=None, minutos=None, materia_id=None):
+    """Configura el modo examen de la materia (la primera si no se dice)."""
     s = Session()
+    materia = (s.get(Materia, materia_id) if materia_id else
+               s.query(Materia).order_by(Materia.id).first())
     if preguntas is not None:
-        set_setting(s, "simulado_preguntas", preguntas)
+        materia.exam_preguntas = preguntas
     if minutos is not None:
-        set_setting(s, "simulado_minutos", minutos)
+        materia.exam_minutos = minutos
     s.commit()
     s.close()
 
@@ -276,7 +294,13 @@ def test_seed_idempotente_catalogos_y_12():
     assert s.query(Skill).count() == 72
     questions = s.query(Question).all()
     assert len(questions) == 12
-    assert all(q.is_test_data and q.status == "publicada" for q in questions)
+    assert all(q.is_test_data and q.status == "aprobada" for q in questions)
+    materia = s.query(Materia).filter(
+        Materia.nombre == "Exam FM (SOA)").first()
+    assert materia is not None
+    assert materia.exam_preguntas == 30 and materia.exam_minutos == 150
+    assert all(q.materia_id == materia.id for q in questions)
+    assert all(m.materia_id == materia.id for m in s.query(Module).all())
     # Skills ligadas a outcome/módulo/capítulo:
     assert all(sk.outcome_id and sk.module_id and sk.chapter_id
                for sk in s.query(Skill).all())
@@ -288,15 +312,15 @@ def question_form(ids, **over):
     data = {"title": "Pregunta CRUD", "stem": "¿Cuánto es $1+1$?",
             "option_a": "1", "option_b": "2", "option_c": "3",
             "option_d": "4", "option_e": "5", "answer_key": "B",
-            "solution": "Es $2$.", "module_id": ids["m1"],
-            "chapter_id": ids["c1"], "topic_id": ids["t1"],
-            "topic_new": "", "outcome_id": "", "skill_id": "",
-            "difficulty": "facil", "status": "borrador"}
+            "solution": "Es $2$.", "materia_id": ids["materia"],
+            "module_id": ids["m1"], "chapter_id": ids["c1"],
+            "topic_id": ids["t1"], "topic_new": "", "outcome_id": "",
+            "skill_id": "", "difficulty": "facil", "status": "pendiente"}
     data.update(over)
     return data
 
 
-def test_admin_crud_filtros_publicar():
+def test_admin_crud_filtros_aprobar():
     c, _ = admin_client()
     ids = make_catalog()
     # Crear con tema existente:
@@ -305,38 +329,38 @@ def test_admin_crud_filtros_publicar():
     s = Session()
     q = s.query(Question).first()
     qid = q.id
-    assert q.status == "borrador" and q.difficulty == "facil"
+    assert q.status == "pendiente" and q.difficulty == "facil"
     s.close()
     # Vista previa guardada:
     r = c.get(f"/admin/preguntas/{qid}")
     assert "Vista previa" in r.get_data(as_text=True)
     # Filtros: estado, módulo, búsqueda por título:
     assert "Pregunta CRUD" in c.get(
-        "/admin/preguntas?estado=borrador").get_data(as_text=True)
+        "/admin/preguntas?estado=pendiente").get_data(as_text=True)
     assert "Pregunta CRUD" not in c.get(
-        "/admin/preguntas?estado=publicada").get_data(as_text=True)
+        "/admin/preguntas?estado=aprobada").get_data(as_text=True)
     assert "Pregunta CRUD" in c.get(
         f"/admin/preguntas?modulo_id={ids['m1']}&q=crud").get_data(as_text=True)
     assert "Pregunta CRUD" not in c.get(
         f"/admin/preguntas?capitulo_id={ids['c2']}").get_data(as_text=True)
-    # Publicar / despublicar:
-    c.post(f"/admin/preguntas/{qid}/publicar")
+    # Aprobar / desaprobar:
+    c.post(f"/admin/preguntas/{qid}/aprobar")
     s = Session()
-    assert s.get(Question, qid).status == "publicada"
+    assert s.get(Question, qid).status == "aprobada"
     s.close()
-    c.post(f"/admin/preguntas/{qid}/despublicar")
+    c.post(f"/admin/preguntas/{qid}/desaprobar")
     s = Session()
-    assert s.get(Question, qid).status == "borrador"
+    assert s.get(Question, qid).status == "pendiente"
     s.close()
     # Editar con tema nuevo (se crea en el capítulo):
     r = c.post(f"/admin/preguntas/{qid}/editar",
                data=question_form(ids, title="Editada", topic_id="",
-                                  topic_new="Tema flamante", status="publicada"))
+                                  topic_new="Tema flamante", status="aprobada"))
     assert r.status_code == 302
     s = Session()
     q = s.get(Question, qid)
     assert q.title == "Editada" and q.topic.name == "Tema flamante"
-    assert q.status == "publicada"
+    assert q.status == "aprobada"
     s.close()
     # Validación: capítulo de otro módulo se rechaza:
     r = c.post("/admin/preguntas",
@@ -387,10 +411,15 @@ CSV_HEADER = ("titulo,enunciado,opcion_a,opcion_b,opcion_c,opcion_d,"
               "opcion_e,clave,solucion,modulo,capitulo,tema")
 
 
-def csv_upload(c, text, estado="publicada"):
+def csv_upload(c, text, estado="aprobada", materia_id=None):
+    if materia_id is None:
+        s = Session()
+        materia_id = s.query(Materia).order_by(Materia.id).first().id
+        s.close()
     return c.post("/admin/importar", data={
         "archivo": (io.BytesIO(text.encode("utf-8")), "preguntas.csv"),
-        "estado": estado}, content_type="multipart/form-data")
+        "estado": estado, "materia_id": materia_id},
+        content_type="multipart/form-data")
 
 
 def test_csv_valido_tema_nuevo_y_estado():
@@ -399,20 +428,20 @@ def test_csv_valido_tema_nuevo_y_estado():
     text = (CSV_HEADER + "\n"
             "CSV uno,¿$2+2$?,1,2,3,4,5,C,Es 4,M1,C1,Tema importado\n"
             "CSV dos,¿$3+3$?,1,2,3,4,5,B,Es 6,m1,c2,Anualidades vencidas\n")
-    r = csv_upload(c, text, estado="publicada")
+    r = csv_upload(c, text, estado="aprobada")
     html = r.get_data(as_text=True)
-    assert "2</strong> importada(s) como publicada" in html
+    assert "2</strong> importada(s) a Exam FM (SOA) como aprobada" in html
     s = Session()
-    assert s.query(Question).filter(Question.status == "publicada").count() == 2
+    assert s.query(Question).filter(Question.status == "aprobada").count() == 2
     assert s.query(Topic).filter(Topic.name == "Tema importado").count() == 1
     s.close()
-    # Estado destino borrador:
+    # Estado destino pendiente:
     text2 = (CSV_HEADER + "\n"
              "CSV tres,¿$4+4$?,1,2,3,4,5,A,Es 8,M1,C1,Interés compuesto\n")
-    r = csv_upload(c, text2, estado="borrador")
-    assert "1</strong> importada(s) como borrador" in r.get_data(as_text=True)
+    r = csv_upload(c, text2, estado="pendiente")
+    assert "1</strong> importada(s) a Exam FM (SOA) como pendiente" in r.get_data(as_text=True)
     s = Session()
-    assert s.query(Question).filter(Question.status == "borrador").count() == 1
+    assert s.query(Question).filter(Question.status == "pendiente").count() == 1
     s.close()
 
 
@@ -490,9 +519,12 @@ def test_simulado_menos_de_30_usa_las_que_haya_y_avisa():
     c, _ = student_client()
     ids = make_catalog()
     make_questions(12, ids)
-    r = c.get("/mis-examenes")
+    r = c.get(f"/materia/{ids['materia']}")
     html = r.get_data(as_text=True)
     assert "12" in html and "Aviso" in html and "30 preguntas" in html
+    # Y la tarjeta de la materia se ve en el panel:
+    html = c.get("/mis-examenes").get_data(as_text=True)
+    assert "Exam FM (SOA)" in html and f"/materia/{ids['materia']}" in html
     r = c.post("/simulado/iniciar")
     aid = attempt_id_from(r)
     assert get_attempt(aid)["total"] == 12
@@ -644,62 +676,80 @@ def test_retomar_mismo_intento_tiempo_servidor():
 
 
 # ---------------------------------------------------------------- práctica
-def test_practica_tema_inmediata_y_bloqueo():
+def test_practica_multi_tema_sin_feedback_inmediato():
     c, _ = student_client()
     ids = make_catalog()
     make_questions(3, ids, chapter="c1", topic="t1", prefix="Tasas")
     make_questions(2, ids, chapter="c2", topic="t2", prefix="Anual")
-    # Número validado contra disponibles:
-    r = c.post("/practica/iniciar",
-               data={"tema_id": ids["t1"], "cantidad": 99})
-    assert "/mis-examenes" in r.headers["Location"]
-    html = c.get("/mis-examenes").get_data(as_text=True)
+    mid = ids["materia"]
+    # Sin temas elegidos se rechaza:
+    c.post(f"/materia/{mid}/practica/iniciar", data={"cantidad": 1})
+    html = c.get(f"/materia/{mid}").get_data(as_text=True)
+    assert "al menos un tema" in html
+    # Número validado contra disponibles de los temas elegidos:
+    c.post(f"/materia/{mid}/practica/iniciar",
+           data={"tema_ids": [ids["t1"]], "cantidad": 99})
+    html = c.get(f"/materia/{mid}").get_data(as_text=True)
     assert "entre 1 y 3" in html
-    # Capítulo y tema a la vez se rechaza:
-    c.post("/practica/iniciar", data={"capitulo_id": ids["c1"],
-                                      "tema_id": ids["t1"], "cantidad": 1})
-    html = c.get("/mis-examenes").get_data(as_text=True)
-    assert "solo uno" in html
-    # Práctica por tema: solo preguntas de ese tema, sin temporizador:
-    r = c.post("/practica/iniciar", data={"tema_id": ids["t1"], "cantidad": 2})
+    # Multi-tema, tiempo ilimitado:
+    r = c.post(f"/materia/{mid}/practica/iniciar",
+               data={"tema_ids": [ids["t1"], ids["t2"]], "cantidad": 4,
+                     "tiempo": "ilimitado"})
     aid = attempt_id_from(r)
     attempt = get_attempt(aid)
     assert attempt["kind"] == "practica" and attempt["expires_at"] is None
-    assert all(row["topic"] == "Interés compuesto"
-               for row in attempt_rows(aid))
-    r = c.get(f"/intento/{aid}?q=1")
-    assert "Tiempo restante" not in r.get_data(as_text=True)
-    # Comprobar sin elegir avisa y no bloquea:
-    c.post(f"/intento/{aid}/guardar",
-           data={"posicion": 1, "respuesta": "", "accion": "comprobar"})
-    assert attempt_rows(aid)[0]["checked"] is None
-    # Comprobar incorrecta: retroalimentación inmediata + solución:
-    c.post(f"/intento/{aid}/guardar",
-           data={"posicion": 1, "respuesta": "B", "accion": "comprobar"})
-    row = attempt_rows(aid)[0]
-    assert row["selected"] == "B" and row["checked"] is not None
+    assert {row["topic"] for row in attempt_rows(aid)} <= {
+        "Interés compuesto", "Anualidades vencidas"}
+    assert "Exam FM (SOA)" in attempt["label"]
     html = c.get(f"/intento/{aid}?q=1").get_data(as_text=True)
-    assert "Incorrecta" in html and "Solución" in html
-    assert "bloqueada" in html
-    # Bloqueo: intentar cambiarla no surte efecto:
+    assert "Tiempo restante" not in html
+    assert "Comprobar" not in html  # sin retroalimentación inmediata
+    assert "Desmarcar la respuesta" in html
+    # Contestar mal NO muestra solución ni bloquea: se puede cambiar.
+    c.post(f"/intento/{aid}/guardar",
+           data={"posicion": 1, "respuesta": "B", "accion": "guardar"})
+    html = c.get(f"/intento/{aid}?q=1").get_data(as_text=True)
+    assert "Incorrecta" not in html and "Solución" not in html
     c.post(f"/intento/{aid}/guardar",
            data={"posicion": 1, "respuesta": "A", "accion": "guardar"})
-    assert attempt_rows(aid)[0]["selected"] == "B"
-    # Navegar a la siguiente y comprobar correcta:
-    r = c.post(f"/intento/{aid}/guardar",
-               data={"posicion": 1, "respuesta": "B", "accion": "siguiente"})
-    assert "q=2" in r.headers["Location"]
-    c.post(f"/intento/{aid}/guardar",
-           data={"posicion": 2, "respuesta": "A", "accion": "comprobar"})
-    html = c.get(f"/intento/{aid}?q=2").get_data(as_text=True)
-    assert "Correcta" in html
-    # Terminar y ver resultados 1/2:
+    assert attempt_rows(aid)[0]["selected"] == "A"
+    # Entregar: retroalimentación recién en resultados.
     c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
+    html = c.get(f"/intento/{aid}/resultados").get_data(as_text=True)
+    assert "Solución" in html and "Por tema" in html
+
+
+def test_practica_con_cuenta_regresiva_y_vencimiento():
+    c, _ = student_client()
+    ids = make_catalog()
+    make_questions(3, ids)
+    mid = ids["materia"]
+    # Minutos inválidos se rechazan:
+    c.post(f"/materia/{mid}/practica/iniciar",
+           data={"tema_ids": [ids["t1"]], "cantidad": 2,
+                 "tiempo": "cuenta", "minutos": 9999})
+    html = c.get(f"/materia/{mid}").get_data(as_text=True)
+    assert "entre 1 y 600" in html
+    r = c.post(f"/materia/{mid}/practica/iniciar",
+               data={"tema_ids": [ids["t1"]], "cantidad": 2,
+                     "tiempo": "cuenta", "minutos": 20})
+    aid = attempt_id_from(r)
     attempt = get_attempt(aid)
-    assert attempt["correct"] == 1 and attempt["score"] == 50.0
+    assert attempt["expires_at"] is not None
+    html = c.get(f"/intento/{aid}?q=1").get_data(as_text=True)
+    assert "Tiempo restante" in html  # temporizador también en práctica
+    # Vencida: auto-entrega al consultar.
+    s = Session()
+    a = s.get(Attempt, aid)
+    a.expires_at = utcnow() - timedelta(minutes=1)
+    s.commit()
+    s.close()
+    r = c.get(f"/intento/{aid}")
+    assert "/resultados" in r.headers["Location"]
+    assert get_attempt(aid)["status"] == "entregado"
 
 
-def test_practica_por_capitulo():
+def test_practica_compat_capitulo_y_tema():
     c, _ = student_client()
     ids = make_catalog()
     make_questions(2, ids, chapter="c1", topic="t1")
@@ -711,6 +761,24 @@ def test_practica_por_capitulo():
     assert "C2" in get_attempt(aid)["label"]
 
 
+def test_desmarcar_respuesta():
+    c, _ = student_client()
+    ids = make_catalog()
+    make_questions(2, ids)
+    set_config(preguntas=2, minutos=60)
+    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    c.post(f"/intento/{aid}/guardar",
+           data={"posicion": 1, "respuesta": "B", "accion": "guardar"})
+    assert attempt_rows(aid)[0]["selected"] == "B"
+    # Desmarcar navegando a la siguiente:
+    r = c.post(f"/intento/{aid}/guardar",
+               data={"posicion": 1, "respuesta": "", "accion": "siguiente"})
+    assert "q=2" in r.headers["Location"]
+    assert attempt_rows(aid)[0]["selected"] is None
+    html = c.get(f"/intento/{aid}?q=1").get_data(as_text=True)
+    assert "2 en blanco" in html
+
+
 # ---------------------------------------------------------------- historial / ajenos
 def test_historial_propio_y_ajeno_404():
     c, _ = student_client()
@@ -720,7 +788,7 @@ def test_historial_propio_y_ajeno_404():
     aid = attempt_id_from(c.post("/simulado/iniciar"))
     c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
     html = c.get("/historial").get_data(as_text=True)
-    assert "Simulado FM" in html and "Resultados" in html
+    assert "Modo examen" in html and "Resultados" in html
     # Otro alumno no ve el intento ni los resultados (404 consistente):
     make_user(email="otro@prueba.mx", name="Otro")
     c2 = appmod.app.test_client()
@@ -730,31 +798,36 @@ def test_historial_propio_y_ajeno_404():
     assert c2.post(f"/intento/{aid}/guardar",
                    data={"posicion": 1, "respuesta": "A",
                          "accion": "guardar"}).status_code == 404
-    assert "Simulado FM" not in c2.get("/historial").get_data(as_text=True)
+    assert "Modo examen" not in c2.get("/historial").get_data(as_text=True)
 
 
 # ---------------------------------------------------------------- admin: ajustes/intentos/catálogos/movimientos/admins
-def test_admin_ajustes_validacion_y_efecto():
+def test_admin_materia_config_validacion_y_efecto():
     c, _ = admin_client()
     ids = make_catalog()
     make_questions(5, ids)
-    r = c.post("/admin/ajustes", data={"simulado_preguntas": 3,
-                                       "simulado_minutos": 45})
+    r = c.post(f"/admin/materias/{ids['materia']}/editar", data={
+        "nombre": "Exam FM (SOA)", "descripcion": "Desc", "sort": 1,
+        "exam_preguntas": 3, "exam_minutos": 45, "activa": "1"})
     assert "/admin" in r.headers["Location"]
-    html = c.get("/mis-examenes").get_data(as_text=True)
+    html = c.get(f"/materia/{ids['materia']}").get_data(as_text=True)
     assert "3 preguntas" in html and "45 minutos" in html
     # Inválidos se rechazan:
-    c.post("/admin/ajustes", data={"simulado_preguntas": 0,
-                                   "simulado_minutos": 45})
-    html = c.get("/admin").get_data(as_text=True)
+    c.post(f"/admin/materias/{ids['materia']}/editar", data={
+        "nombre": "Exam FM (SOA)", "exam_preguntas": 0,
+        "exam_minutos": 45, "activa": "1"})
+    html = c.get(f"/admin/materias/{ids['materia']}/editar").get_data(
+        as_text=True)
     assert "entre 1 y 200" in html
-    c.post("/admin/ajustes", data={"simulado_preguntas": 3,
-                                   "simulado_minutos": 9999})
-    html = c.get("/admin").get_data(as_text=True)
+    c.post(f"/admin/materias/{ids['materia']}/editar", data={
+        "nombre": "Exam FM (SOA)", "exam_preguntas": 3,
+        "exam_minutos": 9999, "activa": "1"})
+    html = c.get(f"/admin/materias/{ids['materia']}/editar").get_data(
+        as_text=True)
     assert "entre 1 y 600" in html
     s = Session()
-    assert s.query(Setting).filter(
-        Setting.key == "simulado_preguntas").first().value == "3"
+    materia = s.get(Materia, ids["materia"])
+    assert materia.exam_preguntas == 3 and materia.exam_minutos == 45
     s.close()
 
 
@@ -771,7 +844,7 @@ def test_admin_intentos_catalogos_movimientos():
     ca = appmod.app.test_client()
     login_local(ca, "admin@prueba.mx")
     html = ca.get("/admin").get_data(as_text=True)
-    assert "Preguntas publicadas" in html
+    assert "Preguntas aprobadas" in html
     html = ca.get("/admin/intentos").get_data(as_text=True)
     assert "Ana Prueba" in html and "Resultados por tema" in html
     html = ca.get(f"/admin/intentos/{aid}").get_data(as_text=True)
@@ -780,18 +853,15 @@ def test_admin_intentos_catalogos_movimientos():
     for text in ("Módulos", "Capítulos", "Temas", "Outcomes", "Skills",
                  "Interés compuesto"):
         assert text in html
-    # Movimientos: ajustes (set_config no audita; se hace uno por admin),
-    # crear pregunta e importar quedan registrados:
-    ca.post("/admin/ajustes", data={"simulado_preguntas": 2,
-                                    "simulado_minutos": 60})
+    # Movimientos: crear pregunta e importar quedan registrados:
     ca.post("/admin/preguntas", data=question_form(ids, title="Auditada"))
     csv_upload(ca, CSV_HEADER + "\nImp,Enunciado,1,2,3,4,5,A,Sol,M1,C1,"
                "Interés compuesto\n")
     html = ca.get("/admin/movimientos").get_data(as_text=True)
-    for action in ("ajustes_simulado", "crear_pregunta", "importar_csv"):
+    for action in ("crear_pregunta", "importar_csv"):
         assert action in html
     s = Session()
-    assert s.query(Movimiento).count() >= 3
+    assert s.query(Movimiento).count() >= 2
     s.close()
 
 
@@ -855,6 +925,8 @@ def test_internos_token_resumen_eliminar(monkeypatch):
     assert data["counts"]["respuestas"] == 1
     assert data["counts"]["mejor_puntaje"] == 50.0
     assert data["counts"]["promedio_puntaje"] == 50.0
+    assert data["counts"]["materias_habilitadas"] == 1
+    assert data["counts"]["reportes"] == 0
     # Sin cuenta local:
     r = c.get("/internal/cuenta/resumen?central_id=AMT-000000",
               headers=headers)
@@ -872,6 +944,7 @@ def test_internos_token_resumen_eliminar(monkeypatch):
     assert s.query(AttemptQuestion).count() == 0
     assert s.query(Question).count() == 2
     assert s.query(Module).count() == 2
+    assert s.query(UserMateria).count() == 0
     s.close()
 
 
@@ -895,3 +968,414 @@ def test_escape_html_y_katex_presente():
     login_local(ca, "admin@prueba.mx")
     html = ca.get("/admin/preguntas/nueva").get_data(as_text=True)
     assert "textContent" in html
+
+
+# ---------------------------------------------------------------- materias / acceso
+def test_materia_sin_acceso_apagada_y_url_bloqueada():
+    c, uid = student_client()
+    ids = make_catalog()  # habilitada
+    make_questions(2, ids)
+    # Segunda materia sin habilitar (con su propio módulo M1: código
+    # repetido entre materias es válido):
+    s = Session()
+    otra = Materia(nombre="Exam P (SOA)", descripcion="Probabilidad",
+                   activa=True, exam_preguntas=30, exam_minutos=180, sort=2)
+    s.add(otra)
+    s.flush()
+    s.add(Module(materia_id=otra.id, code="M1", title="Módulo 1", sort=1))
+    s.commit()
+    otra_id = otra.id
+    s.close()
+    html = c.get("/mis-examenes").get_data(as_text=True)
+    assert "Exam P (SOA)" in html  # se ve…
+    assert "Sin acceso — Pregunta cómo desbloquearla" in html  # apagada
+    assert f"/materia/{otra_id}" not in html  # sin enlace
+    assert f"/materia/{ids['materia']}" in html  # la habilitada sí enlaza
+    # URL directa bloqueada:
+    assert c.get(f"/materia/{otra_id}").status_code == 403
+    assert c.post(f"/materia/{otra_id}/examen/iniciar").status_code == 403
+    assert c.post(f"/materia/{otra_id}/practica/iniciar",
+                  data={"tema_ids": [ids["t1"]],
+                        "cantidad": 1}).status_code == 403
+    # Admin entra a todas aunque no esté habilitada:
+    make_user(email="admin@prueba.mx", name="Admin", is_admin=True)
+    ca = appmod.app.test_client()
+    login_local(ca, "admin@prueba.mx")
+    assert ca.get(f"/materia/{otra_id}").status_code == 200
+
+
+def test_habilitar_materia_permite_examen_y_practica():
+    c, uid = student_client()
+    ids = make_catalog(habilitar=False)
+    make_questions(3, ids)
+    mid = ids["materia"]
+    assert c.get(f"/materia/{mid}").status_code == 403
+    # Admin la habilita desde el detalle del alumno:
+    make_user(email="admin@prueba.mx", name="Admin", is_admin=True)
+    ca = appmod.app.test_client()
+    login_local(ca, "admin@prueba.mx")
+    ca.post(f"/admin/alumnos/{uid}", data={"materia_ids": [mid]})
+    html = c.get("/mis-examenes").get_data(as_text=True)
+    assert f"/materia/{mid}" in html
+    assert "Sin acceso" not in html
+    set_config(preguntas=2, minutos=60)
+    r = c.post(f"/materia/{mid}/examen/iniciar")
+    aid = attempt_id_from(r)
+    assert get_attempt(aid)["total"] == 2
+    r = c.post(f"/materia/{mid}/practica/iniciar",
+               data={"tema_ids": [ids["t1"]], "cantidad": 1})
+    assert attempt_id_from(r)
+    # Quitarla vuelve a bloquear:
+    ca.post(f"/admin/alumnos/{uid}", data={})
+    assert c.get(f"/materia/{mid}").status_code == 403
+    s = Session()
+    acciones = {m.action for m in s.query(Movimiento).all()}
+    assert "acceso_materias" in acciones
+    s.close()
+
+
+def test_admin_materias_crud_y_catalogos_crear():
+    c, _ = admin_client()
+    # Crear materia:
+    c.post("/admin/materias", data={
+        "nombre": "Probabilidad I", "descripcion": "Curso", "sort": 1,
+        "exam_preguntas": 10, "exam_minutos": 60, "activa": "1"})
+    s = Session()
+    materia = s.query(Materia).filter(
+        Materia.nombre == "Probabilidad I").first()
+    assert materia is not None and materia.exam_preguntas == 10
+    mid = materia.id
+    s.close()
+    # Crear módulo/capítulo/tema desde catálogos:
+    c.post("/admin/catalogos/modulos", data={
+        "materia_id": mid, "code": "M1", "title": "Espacios"})
+    s = Session()
+    module = s.query(Module).filter(Module.materia_id == mid).first()
+    assert module is not None and module.code == "M1"
+    module_id = module.id
+    s.close()
+    # Código repetido en la misma materia se rechaza:
+    c.post("/admin/catalogos/modulos", data={
+        "materia_id": mid, "code": "m1", "title": "Otro"})
+    html = c.get("/admin/catalogos").get_data(as_text=True)
+    assert "Ya existe un módulo" in html
+    c.post("/admin/catalogos/capitulos", data={
+        "module_id": module_id, "code": "C1", "title": "Axiomas"})
+    s = Session()
+    chapter = s.query(Chapter).filter(Chapter.module_id == module_id).first()
+    chapter_id = chapter.id
+    s.close()
+    c.post("/admin/catalogos/temas", data={
+        "chapter_id": chapter_id, "name": "Espacios muestrales"})
+    s = Session()
+    assert s.query(Topic).filter(
+        Topic.name == "Espacios muestrales").count() == 1
+    s.close()
+    # Eliminar materia sin preguntas/intentos: sí (arrastra clasificación):
+    c.post("/admin/materias", data={
+        "nombre": "Temporal", "exam_preguntas": 5, "exam_minutos": 30,
+        "activa": "1"})
+    s = Session()
+    temp_id = s.query(Materia).filter(Materia.nombre == "Temporal").first().id
+    s.close()
+    c.post(f"/admin/materias/{temp_id}/eliminar")
+    s = Session()
+    assert s.get(Materia, temp_id) is None
+    s.close()
+    # Con preguntas no se elimina:
+    ids = {"materia": mid, "m1": module_id, "c1": chapter_id}
+    s = Session()
+    topic_id = s.query(Topic).first().id
+    s.close()
+    make_questions(1, {**ids, "t1": topic_id})
+    c.post(f"/admin/materias/{mid}/eliminar")
+    html = c.get("/admin").get_data(as_text=True)
+    assert "No se puede eliminar" in html
+    s = Session()
+    assert s.get(Materia, mid) is not None
+    s.close()
+
+
+# ---------------------------------------------------------------- aprobación
+def test_pendiente_no_entra_y_aprobacion_en_lote():
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(2, ids, status="aprobada", prefix="OK")
+    make_questions(3, ids, status="pendiente", prefix="Pend")
+    set_config(preguntas=10, minutos=60)
+    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    rows = attempt_rows(aid)
+    assert len(rows) == 2  # solo aprobadas
+    # Práctica tampoco las usa:
+    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+               data={"tema_ids": [ids["t1"]], "cantidad": 3})
+    assert "/materia/" in r.headers["Location"]  # rechazado: solo hay 2
+    # Admin aprueba en lote con el filtro de pendientes:
+    make_user(email="admin@prueba.mx", name="Admin", is_admin=True)
+    ca = appmod.app.test_client()
+    login_local(ca, "admin@prueba.mx")
+    html = ca.get("/admin/preguntas?estado=pendiente").get_data(as_text=True)
+    assert "Aprobar todas las pendientes del filtro (3)" in html
+    ca.post("/admin/preguntas/aprobar-lote", data={
+        "estado": "pendiente", "materia_id": ids["materia"]})
+    s = Session()
+    assert s.query(Question).filter(
+        Question.status == "aprobada").count() == 5
+    assert s.query(Movimiento).filter(
+        Movimiento.action == "aprobar_lote").count() == 1
+    s.close()
+    aid2 = attempt_id_from(c.post("/simulado/iniciar"))
+    assert len(attempt_rows(aid2)) == 5
+
+
+def test_importar_duplicados_solo_dentro_de_materia():
+    c, _ = admin_client()
+    ids = make_catalog()
+    text = (CSV_HEADER + "\n"
+            "Misma,Enunciado igual,1,2,3,4,5,A,Sol,M1,C1,Interés compuesto\n")
+    r = csv_upload(c, text, materia_id=ids["materia"])
+    assert "1</strong> importada(s)" in r.get_data(as_text=True)
+    # Otra materia con su M1/C1: la misma pregunta NO es duplicada ahí.
+    s = Session()
+    otra = Materia(nombre="Otra", activa=True, exam_preguntas=5,
+                   exam_minutos=30, sort=2)
+    s.add(otra)
+    s.flush()
+    m = Module(materia_id=otra.id, code="M1", title="Módulo 1", sort=1)
+    s.add(m)
+    s.flush()
+    s.add(Chapter(module_id=m.id, code="C1", title="Cap", sort=1))
+    s.commit()
+    otra_id = otra.id
+    s.close()
+    r = csv_upload(c, text, materia_id=otra_id)
+    assert "1</strong> importada(s)" in r.get_data(as_text=True)
+    # Repetir en la primera sí es duplicada:
+    r = csv_upload(c, text, materia_id=ids["materia"])
+    assert "1</strong> duplicada(s)" in r.get_data(as_text=True)
+
+
+# ---------------------------------------------------------------- imágenes
+PNG_1PX = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000a49444154789c6360000000020001e221bc330000000049454e44ae426082")
+
+
+def test_imagen_valida_se_guarda_sirve_y_snapshot_sobrevive():
+    c, _ = admin_client()
+    ids = make_catalog()
+    data = question_form(ids, status="aprobada")
+    data["imagen_enunciado"] = (io.BytesIO(PNG_1PX), "grafica.png")
+    data["imagen_opcion_a"] = (io.BytesIO(PNG_1PX), "a.png")
+    data["imagen_solucion"] = (io.BytesIO(PNG_1PX), "sol.png")
+    r = c.post("/admin/preguntas", data=data,
+               content_type="multipart/form-data")
+    assert r.status_code == 302
+    s = Session()
+    q = s.query(Question).first()
+    qid = q.id
+    assert {img.slot for img in q.images} == {
+        "enunciado", "opcion_a", "solucion"}
+    assert all(img.mime == "image/png" for img in q.images)
+    s.close()
+    # Admin la sirve; slot inexistente 404:
+    r = c.get(f"/pregunta/{qid}/imagen/enunciado")
+    assert r.status_code == 200 and r.data == PNG_1PX
+    assert r.mimetype == "image/png"
+    assert c.get(f"/pregunta/{qid}/imagen/opcion_b").status_code == 404
+    # Alumno con materia habilitada: la ve en el intento (snapshot):
+    make_user(email="ana@prueba.mx", name="Ana")
+    s = Session()
+    ana = s.query(User).filter(User.email == "ana@prueba.mx").first()
+    s.add(UserMateria(user_id=ana.id, materia_id=ids["materia"]))
+    s.commit()
+    s.close()
+    cs = appmod.app.test_client()
+    login_local(cs, "ana@prueba.mx")
+    set_config(preguntas=1, minutos=60)
+    aid = attempt_id_from(cs.post("/simulado/iniciar"))
+    html = cs.get(f"/intento/{aid}").get_data(as_text=True)
+    assert "/imagen/enunciado" in html and "/imagen/opcion_a" in html
+    aq_id = attempt_rows(aid)[0]["question_id"]
+    s = Session()
+    aq = s.query(AttemptQuestion).filter(
+        AttemptQuestion.attempt_id == aid).first()
+    aq_id = aq.id
+    assert {img.slot for img in aq.images} == {
+        "enunciado", "opcion_a", "solucion"}
+    s.close()
+    r = cs.get(f"/intento-pregunta/{aq_id}/imagen/solucion")
+    assert r.status_code == 200 and r.data == PNG_1PX
+    # Otro alumno no puede ver la imagen del intento ajeno:
+    make_user(email="otro@prueba.mx", name="Otro")
+    co = appmod.app.test_client()
+    login_local(co, "otro@prueba.mx")
+    assert co.get(f"/intento-pregunta/{aq_id}/imagen/enunciado"
+                  ).status_code == 404
+    # Borrar la pregunta: el snapshot de imagen sobrevive.
+    c.post(f"/admin/preguntas/{qid}/eliminar")
+    s = Session()
+    assert s.query(QuestionImage).count() == 0
+    assert s.query(AttemptQuestionImage).count() == 3
+    s.close()
+    cs.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
+    html = cs.get(f"/intento/{aid}/resultados").get_data(as_text=True)
+    assert "/imagen/solucion" in html
+    assert cs.get(f"/intento-pregunta/{aq_id}/imagen/enunciado"
+                  ).status_code == 200
+
+
+def test_imagen_invalida_y_muy_grande_se_rechaza():
+    c, _ = admin_client()
+    ids = make_catalog()
+    data = question_form(ids)
+    data["imagen_enunciado"] = (io.BytesIO(b"esto no es una imagen"),
+                                "falsa.png")
+    c.post("/admin/preguntas", data=data, content_type="multipart/form-data")
+    html = c.get("/admin/preguntas/nueva").get_data(as_text=True)
+    assert "no es PNG, JPEG, GIF ni WebP" in html
+    s = Session()
+    assert s.query(Question).count() == 0
+    s.close()
+    grande = PNG_1PX + b"\0" * (5 * 1024 * 1024)
+    data = question_form(ids)
+    data["imagen_solucion"] = (io.BytesIO(grande), "grande.png")
+    c.post("/admin/preguntas", data=data, content_type="multipart/form-data")
+    html = c.get("/admin/preguntas/nueva").get_data(as_text=True)
+    assert "más de 5 MB" in html
+    s = Session()
+    assert s.query(Question).count() == 0
+    s.close()
+
+
+def test_imagen_alumno_sin_acceso_no_ve():
+    c, _ = admin_client()
+    ids = make_catalog()
+    data = question_form(ids, status="pendiente")
+    data["imagen_enunciado"] = (io.BytesIO(PNG_1PX), "g.png")
+    c.post("/admin/preguntas", data=data, content_type="multipart/form-data")
+    s = Session()
+    qid = s.query(Question).first().id
+    s.close()
+    make_user(email="ana@prueba.mx", name="Ana")
+    cs = appmod.app.test_client()
+    login_local(cs, "ana@prueba.mx")
+    # Pendiente: el alumno no la ve aunque tuviera la materia.
+    assert cs.get(f"/pregunta/{qid}/imagen/enunciado").status_code == 404
+    c.post(f"/admin/preguntas/{qid}/aprobar")
+    # Aprobada pero sin materia habilitada: tampoco.
+    assert cs.get(f"/pregunta/{qid}/imagen/enunciado").status_code == 404
+
+
+# ---------------------------------------------------------------- reportes / export / alumnos / estadística
+def test_reportar_error_y_atenderlo():
+    c, uid = student_client()
+    ids = make_catalog()
+    qids = make_questions(2, ids)
+    set_config(preguntas=2, minutos=60)
+    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
+    html = c.get(f"/intento/{aid}/resultados").get_data(as_text=True)
+    assert "Reportar un error en esta pregunta" in html
+    s = Session()
+    aq = s.query(AttemptQuestion).filter(
+        AttemptQuestion.attempt_id == aid).first()
+    aq_id, qid = aq.id, aq.question_id
+    s.close()
+    c.post(f"/intento/{aid}/pregunta/{aq_id}/reportar",
+           data={"comentario": "La clave está mal"})
+    s = Session()
+    reporte = s.query(QuestionReport).first()
+    assert reporte.estado == "pendiente"
+    assert reporte.comentario == "La clave está mal"
+    assert reporte.question_id == qid and reporte.user_id == uid
+    reporte_id = reporte.id
+    s.close()
+    # Admin lo ve, con enlace a editar, y lo atiende:
+    make_user(email="admin@prueba.mx", name="Admin", is_admin=True)
+    ca = appmod.app.test_client()
+    login_local(ca, "admin@prueba.mx")
+    html = ca.get("/admin/reportes").get_data(as_text=True)
+    assert "La clave está mal" in html and "Editar pregunta" in html
+    assert "1 pendiente(s)" in ca.get("/admin").get_data(as_text=True)
+    ca.post(f"/admin/reportes/{reporte_id}/atender")
+    s = Session()
+    assert s.get(QuestionReport, reporte_id).estado == "atendido"
+    assert s.query(Movimiento).filter(
+        Movimiento.action == "atender_reporte").count() == 1
+    s.close()
+    # Detalle del alumno muestra su reporte:
+    html = ca.get(f"/admin/alumnos/{uid}").get_data(as_text=True)
+    assert "La clave está mal" in html
+
+
+def test_exportar_csv_banco():
+    c, _ = admin_client()
+    ids = make_catalog()
+    make_questions(2, ids, status="aprobada", prefix="Exp")
+    make_questions(1, ids, status="pendiente", prefix="Pend")
+    r = c.get(f"/admin/exportar.csv?materia_id={ids['materia']}")
+    assert r.status_code == 200
+    text = r.get_data(as_text=True)
+    assert text.startswith("﻿" + CSV_HEADER)  # BOM + encabezados
+    assert "Exp 1" in text and "Pend 1" in text
+    assert ",M1,C1,Interés compuesto" in text
+    r = c.get(f"/admin/exportar.csv?materia_id={ids['materia']}"
+              f"&estado=aprobada")
+    text = r.get_data(as_text=True)
+    assert "Exp 1" in text and "Pend 1" not in text
+    # Sin materia: aviso, no descarga.
+    r = c.get("/admin/exportar.csv")
+    assert r.status_code == 302
+
+
+def test_admin_alumnos_lista_y_toggle():
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(2, ids)
+    set_config(preguntas=2, minutos=60)
+    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    c.post(f"/intento/{aid}/guardar",
+           data={"posicion": 1, "respuesta": "A", "accion": "guardar"})
+    c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
+    make_user(email="admin@prueba.mx", name="Admin", is_admin=True)
+    ca = appmod.app.test_client()
+    login_local(ca, "admin@prueba.mx")
+    html = ca.get("/admin/alumnos").get_data(as_text=True)
+    assert "Ana Prueba" in html and "Exam FM (SOA)" in html
+    assert "50.0%" in html  # promedio
+    html = ca.get(f"/admin/alumnos/{uid}").get_data(as_text=True)
+    assert "Materias habilitadas" in html and "Historial de intentos" in html
+    assert f"/admin/intentos/{aid}" in html
+    # Alumno no entra:
+    assert c.get("/admin/alumnos").status_code == 403
+
+
+def test_estadistica_por_reactivo():
+    c, _ = student_client()
+    ids = make_catalog()
+    qids = make_questions(2, ids)
+    set_config(preguntas=2, minutos=60)
+    # Dos intentos entregados: q1 siempre bien, q2 siempre mal (clave A;
+    # se responde según el título para no depender del orden aleatorio).
+    for _ in range(2):
+        aid = attempt_id_from(c.post("/simulado/iniciar"))
+        s = Session()
+        rows = s.query(AttemptQuestion).filter(
+            AttemptQuestion.attempt_id == aid).all()
+        for row in rows:
+            row.selected_answer = "A" if row.question_id == qids[0] else "B"
+        s.commit()
+        s.close()
+        c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
+    make_user(email="admin@prueba.mx", name="Admin", is_admin=True)
+    ca = appmod.app.test_client()
+    login_local(ca, "admin@prueba.mx")
+    html = ca.get("/admin/preguntas").get_data(as_text=True)
+    assert "100.0%" in html and "0.0%" in html
+    html = ca.get(f"/admin/preguntas/{qids[0]}").get_data(as_text=True)
+    assert "salió 2 vez/veces" in html and "100.0% de acierto" in html
+    # Pregunta nueva sin datos: «—».
+    nueva = make_questions(1, ids, prefix="Nueva")[0]
+    html = ca.get(f"/admin/preguntas/{nueva}").get_data(as_text=True)
+    assert "todavía no sale" in html
