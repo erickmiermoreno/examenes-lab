@@ -152,6 +152,7 @@ ANSWER_KEYS = ("A", "B", "C", "D", "E")
 ATTEMPT_KINDS = ("simulado", "practica")
 ATTEMPT_STATUSES = ("en_curso", "entregado")
 DIFFICULTIES = ("facil", "media", "dificil")
+ORIGENES = ("soa", "amat")  # marca para distinguir banco SOA de propio
 CSV_COLUMNS = ["titulo", "enunciado", "opcion_a", "opcion_b", "opcion_c",
                "opcion_d", "opcion_e", "clave", "solucion", "modulo",
                "capitulo", "tema"]
@@ -393,6 +394,7 @@ class Question(Base):
     skill_id = Column(Integer, ForeignKey("skills.id"), nullable=True)
     status = Column(String(20), default="pendiente", nullable=False)
     difficulty = Column(String(20), nullable=True)  # facil/media/dificil
+    origen = Column(String(20), default="amat", nullable=False)  # soa/amat
     is_test_data = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -1983,6 +1985,9 @@ def _question_filter_query(s, args):
     chapter_id = args.get("capitulo_id", type=int)
     topic_id = args.get("tema_id", type=int)
     status = normalize_status(args.get("estado")) or ""
+    origen = (args.get("origen") or "").strip().lower()
+    if origen not in ORIGENES:
+        origen = ""
     q = (args.get("q") or "").strip()
     if materia_id:
         query = query.filter(Question.materia_id == materia_id)
@@ -1994,11 +1999,13 @@ def _question_filter_query(s, args):
         query = query.filter(Question.topic_id == topic_id)
     if status:
         query = query.filter(Question.status == status)
+    if origen:
+        query = query.filter(Question.origen == origen)
     if q:
         query = query.filter(func.lower(Question.title).like(f"%{q.lower()}%"))
     filtro = {"materia_id": materia_id, "modulo_id": module_id,
               "capitulo_id": chapter_id, "tema_id": topic_id,
-              "estado": status, "q": q}
+              "estado": status, "origen": origen, "q": q}
     return query, filtro
 
 
@@ -2073,12 +2080,12 @@ def admin_export_csv():
                                     Question.id).all())
         out = io.StringIO()
         writer = csv.writer(out)
-        writer.writerow(CSV_COLUMNS)
+        writer.writerow(CSV_COLUMNS + ["origen"])
         for q in questions:
             writer.writerow([q.title, q.stem, q.option_a, q.option_b,
                              q.option_c, q.option_d, q.option_e,
                              q.answer_key, q.solution, q.module.code,
-                             q.chapter.code, q.topic.name])
+                             q.chapter.code, q.topic.name, q.origen])
         body = "﻿" + out.getvalue()  # BOM para Excel
         filename = f"banco-{materia.id}.csv"
         return Response(body, mimetype="text/csv; charset=utf-8", headers={
@@ -2101,6 +2108,7 @@ def _question_from_form(s, form):
         "solution": clean("solution"),
         "status": normalize_status(clean("status")) or "pendiente",
         "difficulty": clean("difficulty") or None,
+        "origen": clean("origen").lower() or "amat",
     }
     required = ["title", "stem", "option_a", "option_b", "option_c",
                 "option_d", "option_e", "solution"]
@@ -2110,6 +2118,8 @@ def _question_from_form(s, form):
         return None, "La clave debe ser una letra de la A a la E."
     if clean("status") and normalize_status(clean("status")) is None:
         return None, "El estado debe ser pendiente o aprobada."
+    if data["origen"] not in ORIGENES:
+        return None, "El origen debe ser SOA o AMAT."
     if data["difficulty"] and data["difficulty"] not in DIFFICULTIES:
         return None, "La dificultad debe ser fácil, media o difícil (o vacía)."
     materia = s.get(Materia, form.get("materia_id", type=int) or -1)
@@ -2370,7 +2380,7 @@ def _import_csv(req):
                 "importadas": 0, "duplicadas": [], "errores": []}
     reader = csv.DictReader(io.StringIO(text))
     headers = [(h or "").strip() for h in (reader.fieldnames or [])]
-    if headers != CSV_COLUMNS:
+    if headers not in (CSV_COLUMNS, CSV_COLUMNS + ["origen"]):
         return {"error": "Encabezados inválidos. Se esperaban exactamente: "
                          + ",".join(CSV_COLUMNS),
                 "importadas": 0, "duplicadas": [], "errores": []}
@@ -2393,7 +2403,8 @@ def _import_csv(req):
         duplicadas = []
         errores = []
         for fila, raw in enumerate(reader, start=2):
-            row = {k: (raw.get(k) or "").strip() for k in CSV_COLUMNS}
+            row = {k: (raw.get(k) or "").strip()
+                   for k in CSV_COLUMNS + ["origen"]}
             if not any(row.values()):
                 continue  # fila vacía al final del archivo
             missing = [k for k in CSV_COLUMNS if not row[k]]
@@ -2432,7 +2443,9 @@ def _import_csv(req):
                 option_e=row["opcion_e"], answer_key=clave,
                 solution=row["solucion"], materia_id=materia.id,
                 module_id=module.id, chapter_id=chapter.id,
-                topic_id=topic.id, status=estado))
+                topic_id=topic.id, status=estado,
+                origen=row["origen"].lower()
+                if row["origen"].lower() in ORIGENES else "amat"))
             seen.add(key)
             importadas += 1
         log_movimiento(s, admin_user(s), "importar_csv",

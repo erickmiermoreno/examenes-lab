@@ -1439,3 +1439,21 @@ def test_resumen_practica_estados_y_finalizar():
     # Ya entregado, el resumen redirige a resultados.
     r = c.get(f"/intento/{aid}/resumen")
     assert "/resultados" in r.headers["Location"]
+
+
+def test_origen_soa_amat_filtro_y_marca():
+    """Marca de origen (Erick 2026-12-12): filtrar SOA vs propias."""
+    c, _ = admin_client()
+    ids = make_catalog()
+    make_questions(2, ids, prefix="SOA")
+    make_questions(1, ids, prefix="Propia")
+    s = Session()
+    for q in s.query(Question).filter(Question.title.like("SOA%")).all():
+        q.origen = "soa"
+    s.commit()
+    s.close()
+    html = c.get("/admin/preguntas?origen=soa").get_data(as_text=True)
+    assert "SOA 1" in html and "Propia 1" not in html
+    html = c.get("/admin/preguntas?origen=amat").get_data(as_text=True)
+    assert "Propia 1" in html and "SOA 1" not in html
+    assert "AMAT (propias)" in html  # opción del filtro
