@@ -1089,9 +1089,11 @@ def get_or_create_topic(s, chapter_id, name):
     """Tema por nombre dentro del capítulo (sin distinguir mayúsculas);
     lo crea si falta. No hace commit."""
     name = " ".join(str(name or "").split())
-    topic = (s.query(Topic)
-             .filter(Topic.chapter_id == chapter_id,
-                     func.lower(Topic.name) == name.lower()).first())
+    # Comparación en Python con casefold: func.lower de SQLite no baja
+    # letras acentuadas («Árboles») y duplicaba el tema (bug 2026-12-12).
+    topic = next((t for t in s.query(Topic)
+                  .filter(Topic.chapter_id == chapter_id).all()
+                  if t.name.casefold() == name.casefold()), None)
     if topic is None:
         topic = Topic(chapter_id=chapter_id, name=name)
         s.add(topic)
