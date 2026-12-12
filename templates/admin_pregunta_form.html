@@ -42,6 +42,10 @@
 <label>Origen<select name="origen">
 <option value="amat" {% if not question or question.origen == 'amat' %}selected{% endif %}>AMAT (propia)</option>
 <option value="soa" {% if question and question.origen == 'soa' %}selected{% endif %}>SOA</option></select></label>
+<div class="grid">
+<label>Año del banco (opcional)<input name="anio_banco" type="number" min="2000" max="2100" value="{{ question.anio_banco if question and question.anio_banco else '' }}" placeholder="ej. 2026"></label>
+<label>Número en el set origen (opcional)<input name="numero_origen" type="number" min="1" value="{{ question.numero_origen if question and question.numero_origen else '' }}"></label>
+</div>
 <label>Estado<select name="status">
 <option value="pendiente" {% if not question or question.status == 'pendiente' %}selected{% endif %}>Pendiente (revisar antes de aprobar)</option>
 <option value="aprobada" {% if question and question.status == 'aprobada' %}selected{% endif %}>Aprobada (entra a examen y práctica)</option>

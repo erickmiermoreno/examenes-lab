@@ -22,6 +22,7 @@
 <label>Origen<select name="origen"><option value="">— todos —</option>
 <option value="soa" {% if filtro.origen == 'soa' %}selected{% endif %}>SOA</option>
 <option value="amat" {% if filtro.origen == 'amat' %}selected{% endif %}>AMAT (propias)</option></select></label>
+<label>Año del banco<input name="anio" type="number" min="2000" max="2100" value="{{ filtro.anio or '' }}" placeholder="ej. 2026"></label>
 </div>
 <label>Buscar por título<input name="q" value="{{ filtro.q }}"></label>
 <button>Filtrar</button>
@@ -38,6 +39,7 @@
 <input type="hidden" name="tema_id" value="{{ filtro.tema_id or '' }}">
 <input type="hidden" name="estado" value="pendiente">
 <input type="hidden" name="origen" value="{{ filtro.origen }}">
+<input type="hidden" name="anio" value="{{ filtro.anio or '' }}">
 <input type="hidden" name="q" value="{{ filtro.q }}">
 <button>Aprobar todas las pendientes del filtro ({{ pendientes_filtro }})</button>
 </form>
@@ -49,7 +51,7 @@
 <table><tr><th>Título</th><th>Clasificación</th><th>Clave</th><th>Estado</th><th>Veces</th><th>% acierto</th><th>Acciones</th></tr>
 {% for q in questions %}
 <tr>
-<td><a href="/admin/preguntas/{{ q.id }}">{{ q.title }}</a> <span class="badge">{{ 'SOA' if q.origen == 'soa' else 'AMAT' }}</span>{% if q.is_test_data %} <span class="badge">prueba</span>{% endif %}</td>
+<td><a href="/admin/preguntas/{{ q.id }}">{{ q.title }}</a> <span class="badge">{{ 'SOA' if q.origen == 'soa' else 'AMAT' }}{% if q.anio_banco %} {{ q.anio_banco }}{% endif %}</span>{% if q.is_test_data %} <span class="badge">prueba</span>{% endif %}</td>
 <td>{{ q.materia.nombre }} · {{ q.module.code }} · {{ q.chapter.code }} · {{ q.topic.name }}</td>
 <td>{{ q.answer_key }}</td>
 <td>{% if q.status == 'aprobada' %}<span class="badge ok">Aprobada</span>{% else %}<span class="badge">Pendiente</span>{% endif %}</td>

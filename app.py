@@ -395,6 +395,8 @@ class Question(Base):
     status = Column(String(20), default="pendiente", nullable=False)
     difficulty = Column(String(20), nullable=True)  # facil/media/dificil
     origen = Column(String(20), default="amat", nullable=False)  # soa/amat
+    anio_banco = Column(Integer, nullable=True)  # versión del banco, ej. 2026
+    numero_origen = Column(Integer, nullable=True)  # núm. en el set origen
     is_test_data = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -1986,6 +1988,7 @@ def _question_filter_query(s, args):
     topic_id = args.get("tema_id", type=int)
     status = normalize_status(args.get("estado")) or ""
     origen = (args.get("origen") or "").strip().lower()
+    anio = args.get("anio", type=int)
     if origen not in ORIGENES:
         origen = ""
     q = (args.get("q") or "").strip()
@@ -2001,11 +2004,13 @@ def _question_filter_query(s, args):
         query = query.filter(Question.status == status)
     if origen:
         query = query.filter(Question.origen == origen)
+    if anio:
+        query = query.filter(Question.anio_banco == anio)
     if q:
         query = query.filter(func.lower(Question.title).like(f"%{q.lower()}%"))
     filtro = {"materia_id": materia_id, "modulo_id": module_id,
               "capitulo_id": chapter_id, "tema_id": topic_id,
-              "estado": status, "origen": origen, "q": q}
+              "estado": status, "origen": origen, "anio": anio, "q": q}
     return query, filtro
 
 
@@ -2109,6 +2114,10 @@ def _question_from_form(s, form):
         "status": normalize_status(clean("status")) or "pendiente",
         "difficulty": clean("difficulty") or None,
         "origen": clean("origen").lower() or "amat",
+        "anio_banco": int(clean("anio_banco"))
+        if clean("anio_banco").isdigit() else None,
+        "numero_origen": int(clean("numero_origen"))
+        if clean("numero_origen").isdigit() else None,
     }
     required = ["title", "stem", "option_a", "option_b", "option_c",
                 "option_d", "option_e", "solution"]
