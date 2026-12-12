@@ -1399,3 +1399,43 @@ def test_naive_convierte_zona_antes_de_quitarla():
     intento = Attempt(status="en_curso", expires_at=futuro)
     assert appmod.maybe_expire(None, intento) is False
     assert intento.status == "en_curso"
+
+
+def test_resumen_practica_estados_y_finalizar():
+    """Botón «Resumen de práctica» (Erick 2026-12-12): lista contestada/
+    blanco/marcada, clic para regresar y finalizar desde el resumen."""
+    c, _ = student_client()
+    ids = make_catalog()
+    make_questions(3, ids)
+    mid = ids["materia"]
+    r = c.post(f"/materia/{mid}/practica/iniciar",
+               data={"tema_ids": [ids["t1"]], "cantidad": 3,
+                     "tiempo": "ilimitado"})
+    aid = attempt_id_from(r)
+    # El botón existe en la pantalla del intento.
+    html = c.get(f"/intento/{aid}?q=1").get_data(as_text=True)
+    assert "Resumen de práctica" in html
+    # Contesta la 1 y va al resumen con esa acción (guarda de paso).
+    r = c.post(f"/intento/{aid}/guardar",
+               data={"posicion": 1, "respuesta": "A", "accion": "resumen"})
+    assert f"/intento/{aid}/resumen" in r.headers["Location"]
+    # Marca la 2 sin contestar.
+    c.post(f"/intento/{aid}/guardar",
+           data={"posicion": 2, "respuesta": "", "marcada": "1",
+                 "accion": "guardar"})
+    html = c.get(f"/intento/{aid}/resumen").get_data(as_text=True)
+    assert "Resumen de práctica" in html
+    assert "Contestada: A" in html
+    assert html.count("En blanco") == 2
+    assert "⚑ Marcada" in html
+    assert f"/intento/{aid}?q=2" in html  # clic para regresar
+    assert "Finalizar práctica" in html
+    # Finalizar desde el resumen pide confirmación (blancos/marcada).
+    r = c.post(f"/intento/{aid}/entregar", data={})
+    assert "/entregar" in r.headers["Location"]
+    assert get_attempt(aid)["status"] == "en_curso"
+    c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
+    assert get_attempt(aid)["status"] == "entregado"
+    # Ya entregado, el resumen redirige a resultados.
+    r = c.get(f"/intento/{aid}/resumen")
+    assert "/resultados" in r.headers["Location"]

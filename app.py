@@ -1614,6 +1614,10 @@ def attempt_save(attempt_id):
                 pos = max(1, min(int(accion[3:]), total))
             except ValueError:
                 pass
+        elif accion == "resumen":
+            # Guarda la respuesta actual (arriba) y va al resumen.
+            return redirect(url_for("attempt_summary",
+                                    attempt_id=attempt.id))
         elif accion == "entregar":
             return _deliver(s, attempt,
                             confirm=request.form.get("confirm") == "1")
@@ -1659,6 +1663,37 @@ def attempt_confirm(attempt_id):
             return _deliver(s, attempt, confirm=True)
         return render_template("confirmar_entrega.html", attempt=attempt,
                                blanks=blanks, flagged=flagged)
+    finally:
+        s.close()
+
+
+@app.route("/intento/<int:attempt_id>/resumen")
+@login_required
+def attempt_summary(attempt_id):
+    """Resumen de la práctica/examen (pedido de Erick 2026-12-12): todas
+    las preguntas con su estado (contestada, en blanco, marcada), clic
+    para regresar a cualquiera y opción de finalizar desde ahí."""
+    s = db()
+    try:
+        attempt = get_own_attempt(s, attempt_id)
+        if maybe_expire(s, attempt):
+            s.commit()
+            flash("Se acabó el tiempo: tu examen se entregó "
+                  "automáticamente.", "warn")
+            return redirect(url_for("attempt_results",
+                                    attempt_id=attempt.id))
+        if attempt.status == "entregado":
+            return redirect(url_for("attempt_results",
+                                    attempt_id=attempt.id))
+        blanks, flagged = attempt_pending(attempt)
+        expires_ms = None
+        if attempt.expires_at:
+            expires_ms = int(_naive(attempt.expires_at)
+                             .replace(tzinfo=timezone.utc).timestamp() * 1000)
+        return render_template(
+            "resumen.html", attempt=attempt, rows=attempt.questions,
+            total=len(attempt.questions), blanks=blanks, flagged=flagged,
+            expires_ms=expires_ms)
     finally:
         s.close()
 

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Resumen {% if attempt.kind == 'simulado' %}del examen{% else %}de práctica{% endif %}</h1>
+<p class="muted">{{ attempt.filter_label }} · Inicio: {{ attempt.started_at|fecha_hora }} (hora de México)
+{% if attempt.expires_at %} · Vence: {{ attempt.expires_at|fecha_hora }}{% endif %}</p>
+
+{% if expires_ms %}
+<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+<span>Tiempo restante</span>
+<span class="timer" id="timer" data-expires-ms="{{ expires_ms }}">--:--</span>
+</div>
+{% endif %}
+
+<div class="card">
+<p style="margin-top:0"><strong>{{ total - blanks }}</strong> contestada(s) · <strong>{{ blanks }}</strong> en blanco · <strong>{{ flagged }}</strong> marcada(s) para revisar.</p>
+<table>
+<tr><th>#</th><th>Pregunta</th><th>Tema</th><th>Estado</th><th></th></tr>
+{% for r in rows %}
+<tr>
+<td>{{ r.position }}</td>
+<td>{{ r.snap_title }}</td>
+<td>{{ r.snap_topic }}</td>
+<td>
+{% if r.selected_answer %}<span class="badge ok">Contestada: {{ r.selected_answer }}</span>{% else %}<span class="badge bad">En blanco</span>{% endif %}
+{% if r.flagged %} <span class="badge">⚑ Marcada</span>{% endif %}
+</td>
+<td><a href="/intento/{{ attempt.id }}?q={{ r.position }}">Ir a la pregunta →</a></td>
+</tr>
+{% endfor %}
+</table>
+</div>
+
+<div class="nav-row">
+<a href="/intento/{{ attempt.id }}"><button type="button" class="secondary">← Seguir contestando</button></a>
+<form method="post" action="/intento/{{ attempt.id }}/entregar" class="inline">
+<button type="submit">{% if attempt.kind == 'simulado' %}Finalizar examen{% else %}Finalizar práctica{% endif %}</button>
+</form>
+</div>
+{% if blanks or flagged %}
+<p class="muted">Al finalizar con preguntas en blanco o marcadas, te pediremos confirmación antes de entregar.</p>
+{% endif %}
+
+<script>
+(function () {
+  var timer = document.getElementById('timer');
+  if (!timer) return;
+  var expires = parseInt(timer.getAttribute('data-expires-ms'), 10);
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function tick() {
+    var left = Math.max(0, Math.floor((expires - Date.now()) / 1000));
+    var h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
+    timer.textContent = (h > 0 ? h + ':' + pad(m) : pad(m)) + ':' + pad(s);
+    if (left <= 300) timer.classList.add('low');
+    if (left <= 0) window.location.reload();
+  }
+  tick();
+  setInterval(tick, 1000);
+})();
+</script>
+{% endblock %}

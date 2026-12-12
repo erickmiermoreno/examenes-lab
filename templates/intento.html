@@ -58,6 +58,7 @@ Marcar para revisar (flag)</label>
 {% if pos > 1 %}<button type="submit" name="accion" value="anterior" class="secondary">← Anterior</button>{% endif %}
 <button type="submit" name="accion" value="guardar" class="secondary">Guardar</button>
 {% if pos < total %}<button type="submit" name="accion" value="siguiente" class="secondary">Siguiente →</button>{% endif %}
+<button type="submit" name="accion" value="resumen" class="secondary">{% if attempt.kind == 'simulado' %}Resumen del examen{% else %}Resumen de práctica{% endif %}</button>
 <button type="submit" name="accion" value="entregar" id="entregar-btn"
   data-blanks="{{ blanks }}" data-flagged="{{ flagged }}">
 {% if attempt.kind == 'simulado' %}Entregar examen{% else %}Terminar práctica{% endif %}</button>
