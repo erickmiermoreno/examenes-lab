@@ -188,10 +188,16 @@ def to_cdmx(dt):
 
 
 def _naive(dt):
-    """SQLite devuelve fechas sin zona; Postgres, con zona. Normaliza a naive UTC."""
+    """SQLite devuelve fechas sin zona (ya en UTC); Postgres, con zona
+    (la de la sesión, America/Mexico_City en el VPS). Normaliza a naive
+    UTC convirtiendo primero: quitar la zona sin convertir dejaba el
+    vencimiento 6 horas en el pasado y el temporizador JS entregaba el
+    examen al instante (bug del 2026-12-12)."""
     if dt is None:
         return None
-    return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
 
 
 def normalize_text(value):

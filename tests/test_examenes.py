@@ -1379,3 +1379,23 @@ def test_estadistica_por_reactivo():
     nueva = make_questions(1, ids, prefix="Nueva")[0]
     html = ca.get(f"/admin/preguntas/{nueva}").get_data(as_text=True)
     assert "todavía no sale" in html
+
+
+def test_naive_convierte_zona_antes_de_quitarla():
+    """Regresión 2026-12-12: Postgres devuelve expires_at con zona
+    America/Mexico_City; _naive debe convertir a UTC, no solo quitar la
+    zona, o el temporizador JS entrega el examen al instante."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    cdmx = ZoneInfo("America/Mexico_City")
+    vence_cdmx = datetime(2026, 12, 12, 14, 7, 41, tzinfo=cdmx)
+    assert appmod._naive(vence_cdmx) == datetime(2026, 12, 12, 20, 7, 41)
+    # Naive (SQLite, ya UTC) se queda igual; None pasa.
+    assert appmod._naive(datetime(2026, 12, 12, 20, 7, 41)) == \
+        datetime(2026, 12, 12, 20, 7, 41)
+    assert appmod._naive(None) is None
+    # Un vencimiento futuro con zona CDMX no se auto-entrega.
+    futuro = utcnow().astimezone(cdmx) + timedelta(minutes=150)
+    intento = Attempt(status="en_curso", expires_at=futuro)
+    assert appmod.maybe_expire(None, intento) is False
+    assert intento.status == "en_curso"
