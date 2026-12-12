@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Exámenes — AMAT{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<style>
+body{font-family:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;max-width:900px;margin:0 auto;padding:24px;color:#1A1A1A;background:#F6F6F7}
+h1{color:#1A1A1A;font-weight:800}h2{color:#1A1A1A;font-weight:800;border-bottom:2px solid #E5E5E8;padding-bottom:6px}
+.card{background:#FFFFFF;border:1px solid #E5E5E8;border-radius:14px;padding:18px;margin:14px 0;overflow-x:auto;box-shadow:0 1px 3px rgba(26,26,26,.06)}
+label{display:block;margin:10px 0 4px;font-weight:600}
+input,select,textarea{width:100%;padding:10px;border:1px solid #E5E5E8;border-radius:9px;box-sizing:border-box;font-family:inherit}
+input:focus,select:focus,textarea:focus{outline:2px solid #F45355;outline-offset:1px;border-color:#F45355}
+input[type=checkbox],input[type=radio]{width:auto}
+button{background:#F45355;color:#fff;border:0;padding:11px 18px;border-radius:9px;cursor:pointer;font-weight:700;margin-top:12px}
+button:hover{background:#D93A3C}
+button.danger{background:#D93A3C}button.secondary{background:#FFFFFF;color:#1A1A1A;border:1px solid #1A1A1A}
+button.secondary:hover{background:#F6F6F7}
+a{color:#D93A3C}.flash{padding:10px;border-radius:9px;margin:10px 0}
+.flash.ok{background:#E6F4EA;color:#1E7B34}.flash.error{background:#FDECEC;color:#D93A3C}.flash.warn{background:#FDF3D0;color:#92400E}
+table{width:100%;border-collapse:collapse;font-size:.92em}th,td{padding:8px 6px;border-bottom:1px solid #E5E5E8;text-align:left;vertical-align:top}td button{padding:8px 10px;margin-top:0;white-space:nowrap}td input{padding:8px}
+.site-header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;background:#FFFFFF;border-bottom:3px solid #F45355;margin:-24px -24px 20px;padding:14px 24px}
+.brand{display:flex;align-items:baseline;gap:10px;text-decoration:none}
+.brand-name{font-size:1.4em;font-weight:800;letter-spacing:.02em;color:#1A1A1A}
+.brand-app{font-size:1.1em;font-weight:800;color:#F45355}
+.site-nav{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.site-nav a{color:#1A1A1A;text-decoration:none;font-weight:600}
+.site-nav a:hover{color:#F45355}
+.badge{background:#FDF3D0;color:#92400E;border-radius:6px;padding:2px 8px;font-size:.85em}
+.badge.ok{background:#E6F4EA;color:#1E7B34}.badge.bad{background:#FDECEC;color:#D93A3C}
+.muted{color:#5C5C60}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+details.card summary{font-weight:700;cursor:pointer}
+.inline{display:inline}.inline button{margin-top:4px}
+.timer{font-size:1.5em;font-weight:800;color:#1A1A1A}
+.timer.low{color:#D93A3C}
+.summary-grid{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.summary-grid button{margin-top:0;padding:8px 0;width:42px;background:#FFFFFF;color:#1A1A1A;border:1px solid #E5E5E8}
+.summary-grid button.answered{background:#E6F4EA;border-color:#1E7B34;color:#1E7B34}
+.summary-grid button.flagged{box-shadow:inset 0 0 0 2px #F45355}
+.summary-grid button.current{outline:2px solid #1A1A1A;outline-offset:1px}
+.option{display:block;font-weight:400;border:1px solid #E5E5E8;border-radius:9px;padding:10px 12px;margin:8px 0;cursor:pointer}
+.option.correct{background:#E6F4EA;border-color:#1E7B34}
+.option.incorrect{background:#FDECEC;border-color:#D93A3C}
+.feedback{border-radius:9px;padding:12px;margin:12px 0}
+.feedback.ok{background:#E6F4EA;color:#1E7B34}.feedback.bad{background:#FDECEC;color:#D93A3C}
+.nav-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.score{font-size:2em;font-weight:800}
+@media(max-width:640px){.grid{grid-template-columns:1fr}}
+</style></head><body>
+<header class="site-header">
+<a class="brand" href="/"><span class="brand-name">AMAT</span><span class="brand-app">Exámenes</span></a>
+<nav class="site-nav"><a href="https://lab.amat.mx">← Laboratorio</a>
+{% if session.get('user_id') %}<a href="/mis-examenes">Mis exámenes</a><a href="/historial">Historial</a>{% if me and me.is_admin_effective %}<a href="/admin">Administrador</a>{% endif %}<a href="/salir">Salir</a>{% else %}<a href="https://lab.amat.mx/login">Iniciar sesión</a>{% endif %}
+</nav>
+</header>
+{% with msgs=get_flashed_messages(with_categories=true) %}{% for cat,msg in msgs %}<div class="flash {{cat}}">{{msg}}</div>{% endfor %}{% endwith %}
+{% block content %}{% endblock %}
+<p style="color:#5C5C60;font-size:.85em">Laboratorio AMAT · lab.amat.mx · Simuladores y práctica de exámenes.</p>
+<script>
+// KaTeX: renderiza $...$, $$...$$, \(...\) y \[...\] sobre el texto ya
+// escapado por Jinja. Nunca se inyecta HTML del contenido de preguntas.
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.renderMathInElement) {
+    renderMathInElement(document.body, {
+      delimiters: [
+        {left: '$$', right: '$$', display: true},
+        {left: '\\[', right: '\\]', display: true},
+        {left: '$', right: '$', display: false},
+        {left: '\\(', right: '\\)', display: false}
+      ],
+      throwOnError: false
+    });
+  }
+});
+</script>
+</body></html>

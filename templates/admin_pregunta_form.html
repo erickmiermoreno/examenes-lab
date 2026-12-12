@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin/preguntas">← Preguntas</a></p>
+<h1>{% if question %}Editar pregunta{% else %}Nueva pregunta{% endif %}</h1>
+<p class="muted">Escribe las fórmulas en LaTeX entre <code>$...$</code> o <code>$$...$$</code>; se renderizan con KaTeX en la vista previa y para el alumno. El HTML que escribas no se ejecuta: se muestra como texto.</p>
+
+<div class="card">
+<form method="post" action="{% if question %}/admin/preguntas/{{ question.id }}/editar{% else %}/admin/preguntas{% endif %}">
+<label>Título<input name="title" required value="{{ question.title if question else '' }}"></label>
+<label>Enunciado<textarea name="stem" id="f-stem" rows="5" required>{{ question.stem if question else '' }}</textarea></label>
+<div class="grid">
+<label>Opción A<textarea name="option_a" id="f-a" rows="2" required>{{ question.option_a if question else '' }}</textarea></label>
+<label>Opción B<textarea name="option_b" id="f-b" rows="2" required>{{ question.option_b if question else '' }}</textarea></label>
+<label>Opción C<textarea name="option_c" id="f-c" rows="2" required>{{ question.option_c if question else '' }}</textarea></label>
+<label>Opción D<textarea name="option_d" id="f-d" rows="2" required>{{ question.option_d if question else '' }}</textarea></label>
+<label>Opción E<textarea name="option_e" id="f-e" rows="2" required>{{ question.option_e if question else '' }}</textarea></label>
+<label>Clave<select name="answer_key">
+{% for letter in ['A','B','C','D','E'] %}<option value="{{ letter }}" {% if question and question.answer_key == letter %}selected{% endif %}>{{ letter }}</option>{% endfor %}
+</select></label>
+</div>
+<label>Solución<textarea name="solution" id="f-solution" rows="5" required>{{ question.solution if question else '' }}</textarea></label>
+<div class="grid">
+<label>Módulo<select name="module_id" required><option value="">— elegir —</option>
+{% for m in modules %}<option value="{{ m.id }}" {% if question and question.module_id == m.id %}selected{% endif %}>{{ m.label }}</option>{% endfor %}</select></label>
+<label>Capítulo<select name="chapter_id" required><option value="">— elegir —</option>
+{% for c in chapters %}<option value="{{ c.id }}" {% if question and question.chapter_id == c.id %}selected{% endif %}>{{ c.module.code }} · {{ c.label }}</option>{% endfor %}</select></label>
+<label>Tema existente<select name="topic_id"><option value="">— elegir o escribir nuevo abajo —</option>
+{% for t in topics %}<option value="{{ t.id }}" {% if question and question.topic_id == t.id %}selected{% endif %}>{{ t.name }} ({{ t.chapter.code }})</option>{% endfor %}</select></label>
+<label>…o tema nuevo (se crea en el capítulo)<input name="topic_new" placeholder="Nombre del tema nuevo"></label>
+<label>Outcome (opcional)<select name="outcome_id"><option value="">— ninguno —</option>
+{% for o in outcomes %}<option value="{{ o.id }}" {% if question and question.outcome_id == o.id %}selected{% endif %}>{{ o.code }} · {{ o.title }}</option>{% endfor %}</select></label>
+<label>Skill (opcional)<select name="skill_id"><option value="">— ninguna —</option>
+{% for sk in skills %}<option value="{{ sk.id }}" {% if question and question.skill_id == sk.id %}selected{% endif %}>{{ sk.code }} · {{ sk.title }}</option>{% endfor %}</select></label>
+<label>Dificultad (opcional)<select name="difficulty">
+<option value="">— sin definir —</option>
+<option value="facil" {% if question and question.difficulty == 'facil' %}selected{% endif %}>Fácil</option>
+<option value="media" {% if question and question.difficulty == 'media' %}selected{% endif %}>Media</option>
+<option value="dificil" {% if question and question.difficulty == 'dificil' %}selected{% endif %}>Difícil</option>
+</select></label>
+<label>Estado<select name="status">
+<option value="borrador" {% if not question or question.status == 'borrador' %}selected{% endif %}>Borrador (solo admin)</option>
+<option value="publicada" {% if question and question.status == 'publicada' %}selected{% endif %}>Publicada (entra a simulados y prácticas)</option>
+</select></label>
+</div>
+<button>{% if question %}Guardar cambios{% else %}Crear pregunta{% endif %}</button>
+</form>
+</div>
+
+<h2>Vista previa en vivo</h2>
+<div class="card">
+<div id="preview-stem" class="muted">Escribe el enunciado para ver la vista previa…</div>
+<div id="preview-options"></div>
+<h3>Solución</h3>
+<div id="preview-solution" class="muted">…</div>
+</div>
+<script>
+// Vista previa segura: el texto se pone con textContent (nunca innerHTML
+// con contenido del usuario) y KaTeX solo interpreta el LaTeX.
+(function () {
+  function renderInto(el, text) {
+    el.textContent = text;
+    if (window.renderMathInElement) {
+      renderMathInElement(el, {
+        delimiters: [
+          {left: '$$', right: '$$', display: true},
+          {left: '\\[', right: '\\]', display: true},
+          {left: '$', right: '$', display: false},
+          {left: '\\(', right: '\\)', display: false}
+        ],
+        throwOnError: false
+      });
+    }
+  }
+  function sync() {
+    renderInto(document.getElementById('preview-stem'),
+               document.getElementById('f-stem').value || 'Escribe el enunciado para ver la vista previa…');
+    var box = document.getElementById('preview-options');
+    box.textContent = '';
+    ['a','b','c','d','e'].forEach(function (letter) {
+      var p = document.createElement('p');
+      p.className = 'option';
+      renderInto(p, letter.toUpperCase() + '. ' +
+                 document.getElementById('f-' + letter).value);
+      box.appendChild(p);
+    });
+    renderInto(document.getElementById('preview-solution'),
+               document.getElementById('f-solution').value || '…');
+  }
+  ['f-stem','f-a','f-b','f-c','f-d','f-e','f-solution'].forEach(function (id) {
+    document.getElementById(id).addEventListener('input', sync);
+  });
+  document.addEventListener('DOMContentLoaded', sync);
+  sync();
+})();
+</script>
+{% endblock %}

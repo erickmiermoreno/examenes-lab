@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Iniciar sesión</h1>
+<div class="card">
+<p>La entrada a las apps del laboratorio es desde el <strong>Laboratorio AMAT</strong>: inicia sesión ahí una sola vez y pasarás a Exámenes sin volver a escribir tu contraseña.</p>
+<p><a href="https://lab.amat.mx/login" style="display:inline-block;background:#F45355;color:#fff;padding:11px 18px;border-radius:9px;font-weight:700;text-decoration:none">Entrar desde el Laboratorio</a></p>
+<p><a href="https://lab.amat.mx/registro">Crear una cuenta en el laboratorio</a></p>
+</div>
+<details class="card">
+<summary>Acceso directo (solo emergencias)</summary>
+<p class="muted">Solo úsalo si el Laboratorio no responde. Tu cuenta local de Exámenes solo existe si ya entraste alguna vez desde el Laboratorio.</p>
+<form method="post">
+<label>Correo o celular<input name="login" required placeholder="tu@correo.com o +52 55 1234 5678"></label>
+<label>Contraseña<input type="password" name="password" required></label>
+<button>Entrar</button>
+</form>
+</details>
+{% endblock %}

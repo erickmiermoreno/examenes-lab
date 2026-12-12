@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Confirmar entrega</h1>
+<div class="card">
+<p>Vas a entregar tu {{ attempt.kind_label|lower }} ({{ attempt.filter_label }}) con:</p>
+<ul>
+<li><strong>{{ blanks }}</strong> pregunta(s) en blanco o sin comprobar</li>
+<li><strong>{{ flagged }}</strong> pregunta(s) marcada(s) para revisar</li>
+</ul>
+<p>Una vez entregado ya no podrás cambiar tus respuestas.</p>
+<form method="post" action="/intento/{{ attempt.id }}/entregar" class="inline">
+<input type="hidden" name="confirm" value="1">
+<button class="danger">Sí, entregar de todos modos</button>
+</form>
+<p><a href="/intento/{{ attempt.id }}">← Volver al examen y revisar</a></p>
+</div>
+{% endblock %}

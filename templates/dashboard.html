@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Mis exámenes</h1>
+{% if me %}<p class="muted">Hola, {{ me.name }}.</p>{% endif %}
+
+{% if en_curso %}
+<h2>Intentos en curso</h2>
+<div class="card">
+<table><tr><th>Tipo</th><th>Detalle</th><th>Inicio</th><th>Vence</th><th></th></tr>
+{% for a in en_curso %}
+<tr><td>{{ a.kind_label }}</td><td>{{ a.filter_label }} · {{ a.total_questions }} pregunta(s)</td>
+<td>{{ a.started_at|fecha_hora }}</td><td>{{ a.expires_at|fecha_hora if a.expires_at else '—' }}</td>
+<td><a href="/intento/{{ a.id }}">Retomar</a></td></tr>
+{% endfor %}</table>
+</div>
+{% endif %}
+
+<h2>Simulado FM</h2>
+<div class="card">
+<p>Banco publicado disponible: <strong>{{ available }}</strong> pregunta(s).</p>
+<p>El simulado trae <strong>{{ preguntas_cfg }} preguntas</strong> en <strong>{{ minutos_cfg }} minutos</strong>, elegidas al azar sin repetir.
+{% if available < preguntas_cfg %}<span class="badge">Aviso: por ahora el banco tiene menos de {{ preguntas_cfg }}, así que el simulado usará las {{ available }} disponibles.</span>{% endif %}</p>
+<p class="muted">Puedes responder, cambiar, dejar en blanco y marcar preguntas para revisar. Al acabarse el tiempo se entrega solo.</p>
+<form method="post" action="/simulado/iniciar">
+<button {% if not available %}disabled{% endif %}>Iniciar simulado FM</button>
+</form>
+</div>
+
+<h2>Práctica por capítulo o tema</h2>
+<div class="card">
+<p class="muted">Sin temporizador y con retroalimentación inmediata: al comprobar cada pregunta se bloquea tu respuesta y ves la solución.</p>
+<form method="post" action="/practica/iniciar">
+<label>Capítulo
+<select name="capitulo_id"><option value="">— elegir capítulo —</option>
+{% for row in chapter_rows %}{% if row.count %}<option value="{{ row.chapter.id }}">{{ row.chapter.module.code }} · {{ row.chapter.label }} ({{ row.count }} publicada(s))</option>{% endif %}{% endfor %}
+</select></label>
+<label>…o tema
+<select name="tema_id"><option value="">— elegir tema —</option>
+{% for row in topic_rows %}<option value="{{ row.topic.id }}">{{ row.topic.name }} · {{ row.chapter.label }} ({{ row.count }} publicada(s))</option>{% endfor %}
+</select></label>
+<label>Número de preguntas<input name="cantidad" type="number" min="1" value="5" required></label>
+<button>Iniciar práctica</button>
+</form>
+</div>
+
+<h2>Historial reciente</h2>
+<div class="card">
+{% if recientes %}
+<table><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th>Estado</th><th>Resultado</th><th></th></tr>
+{% for a in recientes %}
+<tr><td>{{ a.started_at|fecha_hora }}</td><td>{{ a.kind_label }}</td><td>{{ a.filter_label }}</td>
+<td>{% if a.status == 'entregado' %}<span class="badge ok">Entregado</span>{% else %}<span class="badge">En curso</span>{% endif %}</td>
+<td>{% if a.status == 'entregado' %}{{ a.correct_count }}/{{ a.total_questions }} · {{ a.score_percent }}%{% else %}—{% endif %}</td>
+<td>{% if a.status == 'entregado' %}<a href="/intento/{{ a.id }}/resultados">Resultados</a>{% else %}<a href="/intento/{{ a.id }}">Retomar</a>{% endif %}</td></tr>
+{% endfor %}</table>
+<p><a href="/historial">Ver historial completo</a></p>
+{% else %}<p class="muted">Todavía no tienes intentos. Inicia un simulado o una práctica.</p>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Mi historial</h1>
+<div class="card">
+{% if attempts %}
+<table><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th>Estado</th><th>Resultado</th><th></th></tr>
+{% for a in attempts %}
+<tr><td>{{ a.started_at|fecha_hora }}</td><td>{{ a.kind_label }}</td><td>{{ a.filter_label }}</td>
+<td>{% if a.status == 'entregado' %}<span class="badge ok">Entregado</span>{% else %}<span class="badge">En curso</span>{% endif %}</td>
+<td>{% if a.status == 'entregado' %}{{ a.correct_count }}/{{ a.total_questions }} · {{ a.score_percent }}%{% else %}—{% endif %}</td>
+<td>{% if a.status == 'entregado' %}<a href="/intento/{{ a.id }}/resultados">Resultados</a>{% else %}<a href="/intento/{{ a.id }}">Retomar</a>{% endif %}</td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">Todavía no tienes intentos.</p>{% endif %}
+</div>
+{% endblock %}

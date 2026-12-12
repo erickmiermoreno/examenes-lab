@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Administrador · Exámenes</h1>
+<p><a href="/admin/preguntas">Preguntas</a> · <a href="/admin/preguntas/nueva">Nueva pregunta</a> ·
+<a href="/admin/importar">Importar CSV</a> · <a href="/admin/catalogos">Catálogos</a> ·
+<a href="/admin/intentos">Intentos de alumnos</a> · <a href="/admin/movimientos">Movimientos (auditoría)</a></p>
+
+<div class="card">
+<table>
+<tr><th>Preguntas publicadas</th><td>{{ counts.publicadas }}</td><th>Borradores</th><td>{{ counts.borradores }}</td></tr>
+<tr><th>Módulos</th><td>{{ counts.modulos }}</td><th>Capítulos</th><td>{{ counts.capitulos }}</td></tr>
+<tr><th>Temas</th><td>{{ counts.temas }}</td><th>Outcomes / Skills</th><td>{{ counts.outcomes }} / {{ counts.skills }}</td></tr>
+<tr><th>Intentos</th><td>{{ counts.intentos }} ({{ counts.entregados }} entregados)</td><th>Usuarios locales</th><td>{{ counts.alumnos }}</td></tr>
+</table>
+</div>
+
+<h2>Ajustes del simulado FM</h2>
+<div class="card">
+<form method="post" action="/admin/ajustes">
+<div class="grid">
+<label>Preguntas por simulado<input name="simulado_preguntas" type="number" min="1" max="200" value="{{ preguntas_cfg }}" required></label>
+<label>Minutos por simulado<input name="simulado_minutos" type="number" min="1" max="600" value="{{ minutos_cfg }}" required></label>
+</div>
+<p class="muted">Si el banco publicado tiene menos preguntas que las configuradas, el simulado usa las que haya y avisa al alumno.</p>
+<button>Guardar ajustes</button>
+</form>
+</div>
+
+<h2>Usuarios y administradores</h2>
+<div class="card">
+{% if users %}
+<table><tr><th>Nombre</th><th>Correo</th><th>Celular</th><th>Rol</th><th></th></tr>
+{% for u in users %}
+<tr><td>{{ u.name }}{% if u.is_test_data %} <span class="badge">prueba</span>{% endif %}</td>
+<td>{{ u.email or '—' }}</td><td>{{ u.phone or '—' }}</td>
+<td>{% if u.is_owner %}<span class="badge ok">Dueño</span>{% elif u.is_admin %}<span class="badge ok">Administrador</span>{% else %}Alumno{% endif %}</td>
+<td>{% if me and me.is_owner and not u.is_owner %}
+{% if u.is_admin %}
+<form method="post" action="/admin/quitar-admin/{{ u.id }}" class="inline"><button class="secondary">Quitar admin</button></form>
+{% else %}
+<form method="post" action="/admin/hacer-admin/{{ u.id }}" class="inline"><button class="secondary">Hacer admin</button></form>
+{% endif %}{% endif %}</td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">Todavía no hay usuarios locales. Aparecen cuando alguien entra desde el Laboratorio.</p>{% endif %}
+<p class="muted">Solo el dueño (ADMIN_EMAIL) puede dar o quitar administradores.</p>
+</div>
+{% endblock %}

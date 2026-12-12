@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin">← Administrador</a></p>
+<h1>Intentos de alumnos</h1>
+<div class="card">
+{% if attempts %}
+<table><tr><th>Alumno</th><th>Tipo</th><th>Detalle</th><th>Inicio</th><th>Estado</th><th>Resultado</th><th></th></tr>
+{% for a in attempts %}
+<tr><td>{{ a.user.name }}{% if a.user.email %}<br><span class="muted">{{ a.user.email }}</span>{% endif %}</td>
+<td>{{ a.kind_label }}</td><td>{{ a.filter_label }}</td><td>{{ a.started_at|fecha_hora }}</td>
+<td>{% if a.status == 'entregado' %}<span class="badge ok">Entregado</span>{% else %}<span class="badge">En curso</span>{% endif %}</td>
+<td>{% if a.status == 'entregado' %}{{ a.correct_count }}/{{ a.total_questions }} · {{ a.score_percent }}%{% else %}—{% endif %}</td>
+<td>{% if a.status == 'entregado' %}<a href="/admin/intentos/{{ a.id }}">Resultados por tema</a>{% endif %}</td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">Todavía no hay intentos.</p>{% endif %}
+</div>
+{% endblock %}

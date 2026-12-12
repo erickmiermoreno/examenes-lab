@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin">← Administrador</a></p>
+<h1>Preguntas</h1>
+<p><a href="/admin/preguntas/nueva">+ Nueva pregunta</a> · <a href="/admin/importar">Importar CSV</a></p>
+
+<div class="card">
+<form method="get" action="/admin/preguntas">
+<div class="grid">
+<label>Módulo<select name="modulo_id"><option value="">— todos —</option>
+{% for m in modules %}<option value="{{ m.id }}" {% if filtro.modulo_id == m.id %}selected{% endif %}>{{ m.label }}</option>{% endfor %}</select></label>
+<label>Capítulo<select name="capitulo_id"><option value="">— todos —</option>
+{% for c in chapters %}<option value="{{ c.id }}" {% if filtro.capitulo_id == c.id %}selected{% endif %}>{{ c.module.code }} · {{ c.label }}</option>{% endfor %}</select></label>
+<label>Tema<select name="tema_id"><option value="">— todos —</option>
+{% for t in topics %}<option value="{{ t.id }}" {% if filtro.tema_id == t.id %}selected{% endif %}>{{ t.name }} ({{ t.chapter.code }})</option>{% endfor %}</select></label>
+<label>Estado<select name="estado"><option value="">— todos —</option>
+<option value="publicada" {% if filtro.estado == 'publicada' %}selected{% endif %}>Publicada</option>
+<option value="borrador" {% if filtro.estado == 'borrador' %}selected{% endif %}>Borrador</option></select></label>
+</div>
+<label>Buscar por título<input name="q" value="{{ filtro.q }}"></label>
+<button>Filtrar</button>
+</form>
+</div>
+
+<div class="card">
+{% if questions %}
+<table><tr><th>Título</th><th>Clasificación</th><th>Clave</th><th>Estado</th><th>Acciones</th></tr>
+{% for q in questions %}
+<tr>
+<td><a href="/admin/preguntas/{{ q.id }}">{{ q.title }}</a>{% if q.is_test_data %} <span class="badge">prueba</span>{% endif %}</td>
+<td>{{ q.module.code }} · {{ q.chapter.code }} · {{ q.topic.name }}</td>
+<td>{{ q.answer_key }}</td>
+<td>{% if q.status == 'publicada' %}<span class="badge ok">Publicada</span>{% else %}<span class="badge">Borrador</span>{% endif %}</td>
+<td>
+<a href="/admin/preguntas/{{ q.id }}/editar">Editar</a>
+{% if q.status == 'publicada' %}
+<form method="post" action="/admin/preguntas/{{ q.id }}/despublicar" class="inline"><button class="secondary">Despublicar</button></form>
+{% else %}
+<form method="post" action="/admin/preguntas/{{ q.id }}/publicar" class="inline"><button class="secondary">Publicar</button></form>
+{% endif %}
+<form method="post" action="/admin/preguntas/{{ q.id }}/eliminar" class="inline"
+  onsubmit="return confirm('¿Eliminar esta pregunta? Los intentos existentes conservan su foto.')">
+<button class="danger">Eliminar</button></form>
+</td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">No hay preguntas con esos filtros.</p>{% endif %}
+</div>
+{% endblock %}

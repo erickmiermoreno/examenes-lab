@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin">← Administrador</a></p>
+<h1>Catálogos</h1>
+<p class="muted">Módulos, capítulos, outcomes y skills vienen del catálogo oficial FM (seed). Los temas se crean al importar CSV o al crear/editar preguntas.</p>
+
+<h2>Módulos</h2>
+<div class="card"><table><tr><th>Código</th><th>Título</th><th>Preguntas</th><th>Publicadas</th></tr>
+{% for r in module_rows %}<tr><td>{{ r.row.code }}</td><td>{{ r.row.title }}</td><td>{{ r.total }}</td><td>{{ r.publicadas }}</td></tr>{% endfor %}
+</table></div>
+
+<h2>Capítulos</h2>
+<div class="card"><table><tr><th>Módulo</th><th>Código</th><th>Título</th><th>Preguntas</th><th>Publicadas</th></tr>
+{% for r in chapter_rows %}<tr><td>{{ r.row.module.code }}</td><td>{{ r.row.code }}</td><td>{{ r.row.title }}</td><td>{{ r.total }}</td><td>{{ r.publicadas }}</td></tr>{% endfor %}
+</table></div>
+
+<h2>Temas</h2>
+<div class="card">{% if topic_rows %}<table><tr><th>Capítulo</th><th>Tema</th><th>Preguntas</th><th>Publicadas</th></tr>
+{% for r in topic_rows %}<tr><td>{{ r.row.chapter.module.code }} · {{ r.row.chapter.code }}</td><td>{{ r.row.name }}</td><td>{{ r.total }}</td><td>{{ r.publicadas }}</td></tr>{% endfor %}
+</table>{% else %}<p class="muted">Todavía no hay temas.</p>{% endif %}</div>
+
+<h2>Outcomes (objetivos oficiales)</h2>
+<div class="card"><table><tr><th>Código</th><th>Workbook</th><th>Localizador</th><th>Título</th><th>Preguntas</th></tr>
+{% for r in outcome_rows %}<tr><td>{{ r.row.code }}</td><td>{{ r.row.workbook_code or '—' }}</td><td>{{ r.row.official_locator or '—' }}</td><td>{{ r.row.title }}</td><td>{{ r.total }}</td></tr>{% endfor %}
+</table></div>
+
+<h2>Skills (habilidades)</h2>
+<div class="card"><table><tr><th>Código</th><th>Título</th><th>Tema</th><th>Tipo</th><th>Outcome</th><th>Ubicación</th><th>Preguntas</th></tr>
+{% for r in skill_rows %}<tr><td>{{ r.row.code }}</td><td>{{ r.row.title }}</td><td>{{ r.row.topic or '—' }}</td><td>{{ r.row.kind or '—' }}</td>
+<td>{{ r.row.outcome.code if r.row.outcome else '—' }}</td>
+<td>{{ r.row.module.code if r.row.module else '—' }} · {{ r.row.chapter.code if r.row.chapter else '—' }}</td><td>{{ r.total }}</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin">← Administrador</a></p>
+<h1>Importar preguntas por CSV</h1>
+<div class="card">
+<p>El archivo debe traer exactamente estas 12 columnas, en este orden:</p>
+<p><code>{{ columns|join(',') }}</code></p>
+<ul>
+<li><code>clave</code>: una letra de la A a la E.</li>
+<li><code>modulo</code> y <code>capitulo</code>: códigos del catálogo (p. ej. <code>M1</code>, <code>C1</code>); deben existir.</li>
+<li><code>tema</code>: si no existe en ese capítulo, se crea.</li>
+<li>Las fórmulas van en LaTeX entre <code>$...$</code> o <code>$$...$$</code>.</li>
+<li>Sin tope de filas (archivo de hasta 25 MB): caben los 461 reactivos de la matriz en un solo CSV.</li>
+<li>Duplicados por título+enunciado normalizados (contra el banco y dentro del archivo) se saltan y se reportan.</li>
+<li>Los errores son por fila: una fila mala no frena la importación de las demás.</li>
+</ul>
+<p><a href="/admin/importar/plantilla.csv">Descargar plantilla CSV (solo encabezados)</a></p>
+<form method="post" enctype="multipart/form-data">
+<label>Archivo CSV<input type="file" name="archivo" accept=".csv" required></label>
+<label>Estado destino<select name="estado">
+<option value="borrador">Borrador (revisar antes de publicar)</option>
+<option value="publicada">Publicada (entra de inmediato a simulados y prácticas)</option>
+</select></label>
+<button>Importar</button>
+</form>
+</div>
+
+{% if report %}
+<h2>Reporte de importación</h2>
+<div class="card">
+{% if report.error %}
+<p class="flash error">{{ report.error }}</p>
+{% else %}
+<p><strong>{{ report.importadas }}</strong> importada(s) como {{ report.estado }} ·
+<strong>{{ report.duplicadas|length }}</strong> duplicada(s) ·
+<strong>{{ report.errores|length }}</strong> error(es).</p>
+{% if report.duplicadas %}
+<h3>Duplicadas (se saltaron)</h3>
+<table><tr><th>Fila</th><th>Título</th></tr>
+{% for d in report.duplicadas %}<tr><td>{{ d.fila }}</td><td>{{ d.titulo }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% if report.errores %}
+<h3>Errores por fila</h3>
+<table><tr><th>Fila</th><th>Motivo</th></tr>
+{% for e in report.errores %}<tr><td>{{ e.fila }}</td><td>{{ e.motivo }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% endif %}
+</div>
+{% endif %}
+{% endblock %}

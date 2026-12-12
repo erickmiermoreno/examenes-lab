@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ attempt.kind_label }}</h1>
+<p class="muted">{{ attempt.filter_label }} · Inicio: {{ attempt.started_at|fecha_hora }} (hora de México)
+{% if attempt.expires_at %} · Vence: {{ attempt.expires_at|fecha_hora }}{% endif %}</p>
+
+{% if attempt.kind == 'simulado' and expires_ms %}
+<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+<span>Tiempo restante</span>
+<span class="timer" id="timer" data-expires-ms="{{ expires_ms }}">--:--</span>
+</div>
+{% endif %}
+
+{% if current %}
+<form method="post" action="/intento/{{ attempt.id }}/guardar" id="intento-form">
+<input type="hidden" name="posicion" value="{{ pos }}">
+<input type="hidden" name="confirm" value="0" id="confirm-field">
+
+<div class="card">
+<p style="margin-top:0"><strong>Resumen:</strong> {{ total - blanks }} contestada(s) · {{ blanks }} en blanco o sin comprobar · {{ flagged }} marcada(s).
+<span class="muted">Toca un número para ir a esa pregunta (tu respuesta actual se guarda).</span></p>
+<div class="summary-grid">
+{% for r in rows %}
+<button type="submit" name="accion" value="ir_{{ r.position }}"
+  class="{% if r.selected_answer %}answered{% endif %} {% if r.flagged %}flagged{% endif %} {% if r.position == pos %}current{% endif %}"
+  title="Pregunta {{ r.position }}{% if r.selected_answer %}: contestada{% else %}: en blanco{% endif %}{% if r.flagged %}, marcada{% endif %}">{{ r.position }}{% if r.flagged %} ⚑{% endif %}</button>
+{% endfor %}
+</div>
+<p class="muted" style="margin-bottom:0">Verde = contestada · borde rojo ⚑ = marcada para revisar · marco negro = pregunta actual.</p>
+</div>
+
+<div class="card">
+<p class="muted" style="margin-top:0">Pregunta {{ pos }} de {{ total }} · {{ current.snap_module }} · {{ current.snap_chapter }} · {{ current.snap_topic }}</p>
+<h2 style="border:0">{{ current.snap_title }}</h2>
+<div>{{ current.snap_stem }}</div>
+
+{% set locked = attempt.kind == 'practica' and current.checked_at %}
+{% for letter, text in current.options() %}
+<label class="option {% if locked and letter == current.snap_answer_key %}correct{% elif locked and letter == current.selected_answer %}incorrect{% endif %}">
+<input type="radio" name="respuesta" value="{{ letter }}"
+  {% if current.selected_answer == letter %}checked{% endif %}
+  {% if locked %}disabled{% endif %}>
+<strong>{{ letter }}.</strong> {{ text }}
+</label>
+{% endfor %}
+<label class="option">
+<input type="radio" name="respuesta" value=""
+  {% if not current.selected_answer %}checked{% endif %}
+  {% if locked %}disabled{% endif %}>
+Dejar en blanco
+</label>
+
+<label style="font-weight:400"><input type="checkbox" name="marcada" value="1"
+  {% if current.flagged %}checked{% endif %} {% if locked %}disabled{% endif %}>
+Marcar para revisar (flag)</label>
+
+{% if locked %}
+<div class="feedback {% if current.is_correct %}ok{% else %}bad{% endif %}">
+{% if current.is_correct %}<strong>Correcta.</strong>{% else %}<strong>Incorrecta.</strong> Tu respuesta: {{ current.selected_answer }} · Respuesta correcta: {{ current.snap_answer_key }}.{% endif %}
+</div>
+<h3>Solución</h3>
+<div>{{ current.snap_solution }}</div>
+<p class="muted">En práctica, al comprobar la respuesta queda bloqueada.</p>
+{% endif %}
+
+<div class="nav-row">
+{% if pos > 1 %}<button type="submit" name="accion" value="anterior" class="secondary">← Anterior</button>{% endif %}
+<button type="submit" name="accion" value="guardar" class="secondary">Guardar</button>
+{% if attempt.kind == 'practica' and not locked %}
+<button type="submit" name="accion" value="comprobar">Comprobar respuesta</button>
+{% endif %}
+{% if pos < total %}<button type="submit" name="accion" value="siguiente" class="secondary">Siguiente →</button>{% endif %}
+<button type="submit" name="accion" value="entregar" id="entregar-btn"
+  data-blanks="{{ blanks }}" data-flagged="{{ flagged }}">
+{% if attempt.kind == 'simulado' %}Entregar simulado{% else %}Terminar práctica{% endif %}</button>
+</div>
+</div>
+</form>
+{% else %}
+<div class="card"><p>Este intento no tiene preguntas.</p></div>
+{% endif %}
+
+<script>
+(function () {
+  var form = document.getElementById('intento-form');
+  // Confirmación JS al entregar con blancos/marcadas; sin JS, el servidor
+  // muestra la pantalla de confirmación (confirm=1).
+  var btn = document.getElementById('entregar-btn');
+  if (btn && form) {
+    btn.addEventListener('click', function (ev) {
+      var blanks = parseInt(btn.getAttribute('data-blanks') || '0', 10);
+      var flagged = parseInt(btn.getAttribute('data-flagged') || '0', 10);
+      if (blanks > 0 || flagged > 0) {
+        var msg = 'Vas a entregar con ' + blanks + ' pregunta(s) en blanco o sin comprobar y ' +
+                  flagged + ' marcada(s). ¿Entregar de todos modos?';
+        if (!window.confirm(msg)) { ev.preventDefault(); return; }
+        document.getElementById('confirm-field').value = '1';
+      }
+    });
+  }
+  // Temporizador del simulado: cuenta regresiva y auto-entrega al llegar
+  // a cero (el servidor también entrega solo si se consulta vencido).
+  var timer = document.getElementById('timer');
+  if (timer && form) {
+    var expires = parseInt(timer.getAttribute('data-expires-ms'), 10);
+    var sent = false;
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+    function tick() {
+      var left = Math.max(0, Math.floor((expires - Date.now()) / 1000));
+      var h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
+      timer.textContent = (h > 0 ? h + ':' + pad(m) : pad(m)) + ':' + pad(s);
+      if (left <= 300) timer.classList.add('low');
+      if (left <= 0 && !sent) {
+        sent = true;
+        document.getElementById('confirm-field').value = '1';
+        var hidden = document.createElement('input');
+        hidden.type = 'hidden'; hidden.name = 'accion'; hidden.value = 'entregar';
+        form.appendChild(hidden);
+        form.submit();
+      }
+    }
+    tick();
+    setInterval(tick, 1000);
+  }
+})();
+</script>
+{% endblock %}

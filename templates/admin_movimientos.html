@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin">← Administrador</a></p>
+<h1>Movimientos (auditoría)</h1>
+<p class="muted">Cambios hechos por administradores, recientes primero.</p>
+<div class="card">
+{% if movimientos %}
+<table><tr><th>Fecha y hora</th><th>Administrador</th><th>Acción</th><th>Detalle</th></tr>
+{% for m in movimientos %}
+<tr><td>{{ m.created_at|fecha_hora }}</td><td>{{ m.admin_label }}</td><td>{{ m.action }}</td><td>{{ m.detail }}</td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">Todavía no hay movimientos registrados.</p>{% endif %}
+</div>
+{% endblock %}

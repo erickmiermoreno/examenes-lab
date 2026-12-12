@@ -1,0 +1,39 @@
+# Despliegue en Render (solo referencia: el destino actual es el VPS
+# propio; NO desplegar sin aprobación de Erick). El servicio web corre
+# con gunicorn y la base es Postgres gestionada.
+services:
+  - type: web
+    name: examenes-lab
+    env: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt && pip install gunicorn
+    # seed.py NO va en startCommand: se corre UNA sola vez a mano al
+    # crear la base (python seed.py), nunca en cada reinicio.
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: examenes-db
+          property: connectionString
+      - key: SECRET_KEY
+        # sync: false: la MISMA clave que el portal y las demás apps de
+        # lab.amat.mx; con generateValue la sesión compartida no se
+        # podría leer entre apps. Nunca poner el valor real aquí.
+        sync: false
+      - key: SESSION_COOKIE_DOMAIN
+        value: .lab.amat.mx
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: ADMIN_EMAIL
+        value: erick.mier.moreno@gmail.com
+      - key: INTERNAL_DELETE_TOKEN
+        # Secreto compartido con el portal para /internal/cuenta/*.
+        sync: false
+      - key: FLASK_ENV
+        value: production
+
+databases:
+  - name: examenes-db
+    # basic-256mb: Render retiró los planes legacy de Postgres
+    # (incluido 'starter') para bases nuevas.
+    plan: basic-256mb
