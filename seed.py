@@ -27,10 +27,12 @@ from app import (
 )
 
 MATERIA_NOMBRE = "Exam FM (SOA)"
-MATERIA_DESCRIPCION = ("Matemáticas financieras del examen FM de la SOA: "
-                       "valor del dinero, anualidades, amortización, "
-                       "bonos, tasas spot/forward, duración, convexidad "
-                       "e inmunización.")
+MATERIA_DESCRIPCION = ("Aprende a valorar el dinero en el tiempo con "
+                       "problemas prácticos: anualidades, préstamos, "
+                       "bonos y tasas de interés. Al dominarlo, "
+                       "evaluarás inversiones, créditos e instrumentos "
+                       "financieros en cualquier área donde el dinero "
+                       "se mueva.")
 
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "erick.mier.moreno@gmail.com")
 ADMIN_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD", "Admin123")

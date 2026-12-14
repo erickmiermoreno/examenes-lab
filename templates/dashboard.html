@@ -22,8 +22,6 @@
 <section class="card{% if not row.acceso %} off{% endif %}">
 <h3 style="margin-top:0">{{ row.materia.nombre }}{% if not row.materia.activa %} <span class="badge">inactiva</span>{% endif %}</h3>
 {% if row.materia.descripcion %}<p>{{ row.materia.descripcion }}</p>{% endif %}
-<p class="muted">Modo examen: {{ row.materia.exam_preguntas }} preguntas en {{ row.materia.exam_minutos }} minutos ·
-Banco aprobado: {{ row.disponibles }} pregunta(s).</p>
 {% if row.acceso %}
 <a class="btn" href="/materia/{{ row.materia.id }}">Entrar →</a>
 {% else %}

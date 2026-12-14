@@ -991,6 +991,9 @@ def test_materia_sin_acceso_apagada_y_url_bloqueada():
     assert "Sin acceso — Pregunta cómo desbloquearla" in html  # apagada
     assert f"/materia/{otra_id}" not in html  # sin enlace
     assert f"/materia/{ids['materia']}" in html  # la habilitada sí enlaza
+    # La tarjeta del alumno no muestra modo examen ni conteo de banco:
+    assert "Banco aprobado" not in html
+    assert "Modo examen:" not in html
     # URL directa bloqueada:
     assert c.get(f"/materia/{otra_id}").status_code == 403
     assert c.post(f"/materia/{otra_id}/examen/iniciar").status_code == 403
