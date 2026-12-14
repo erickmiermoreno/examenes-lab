@@ -1589,10 +1589,18 @@ def test_tablas_pdf_boton_solo_con_pdf_y_acceso():
     html = c.get(f"/intento/{aid}").data.decode()
     assert "Tablas e información del examen" in html
     assert f"/materia/{ids['materia']}/tablas.pdf" in html
-    # visor incrustado en la misma página, sin abrir pestañas
+    # visor incrustado en la misma página, sin abrir pestañas; en
+    # tablet PDF.js dibuja las páginas como canvas (el iframe nativo
+    # abre otra ventana) y el iframe queda solo como respaldo
     assert 'id="tablas-visor"' in html
     assert 'class="tablas-frame"' in html
+    assert 'id="tablas-paginas"' in html
+    assert "pdf.js/3.11.174/pdf.min.js" in html
     assert 'target="_blank"' not in html
+    # posición: después de «Marcar para revisar» y antes de la
+    # navegación (Anterior/Siguiente/Resumen/Finalizar)
+    assert html.index("Marcar para revisar") < html.index(
+        'id="btn-tablas"') < html.index('class="nav-row"')
     # también en el resumen, incrustado
     html = c.get(f"/intento/{aid}/resumen").data.decode()
     assert 'id="tablas-visor"' in html

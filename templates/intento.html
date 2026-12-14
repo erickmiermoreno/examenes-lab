@@ -34,7 +34,6 @@
 <h2 style="border:0">Problema {{ pos }}</h2>
 <div class="richtext">{{ current.snap_stem|parrafos }}</div>
 {% if 'enunciado' in current_images %}<img class="qimg" src="/intento-pregunta/{{ current.id }}/imagen/enunciado" alt="Imagen del enunciado">{% endif %}
-{% include "_tablas_visor.html" %}
 
 {% for letter, text in current.options() %}
 <label class="option">
@@ -54,6 +53,8 @@ Desmarcar la respuesta (dejar en blanco)
 <label style="font-weight:400"><input type="checkbox" name="marcada" value="1"
   {% if current.flagged %}checked{% endif %}>
 Marcar para revisar (flag)</label>
+
+{% include "_tablas_visor.html" %}
 
 <div class="nav-row">
 {% if pos > 1 %}<button type="submit" name="accion" value="anterior" class="secondary">← Anterior</button>{% endif %}

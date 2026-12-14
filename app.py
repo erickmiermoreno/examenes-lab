@@ -1809,8 +1809,8 @@ def _materia_tiene_tablas(s, materia_id):
 @login_required
 def materia_tablas(materia_id):
     """PDF de tablas e información adicional del examen. Solo alumnos
-    con la materia habilitada (o admin); se abre en pestaña nueva sin
-    salir del intento."""
+    con la materia habilitada (o admin); se despliega en la misma
+    página del intento, sin salir del examen."""
     s = db()
     try:
         materia = _materia_o_403(s, materia_id)
