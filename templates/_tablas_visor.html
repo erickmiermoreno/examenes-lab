@@ -1,0 +1,29 @@
+{% if tiene_tablas %}
+<div class="tablas-visor-wrap">
+<button type="button" class="secondary" id="btn-tablas" aria-expanded="false"
+  aria-controls="tablas-visor">Tablas e información del examen</button>
+<div id="tablas-visor" hidden>
+<iframe class="tablas-frame" id="tablas-frame"
+  title="Tablas e información del examen"
+  data-src="/materia/{{ attempt.materia_id }}/tablas.pdf"></iframe>
+<p class="muted" style="margin:6px 0 0">Las tablas se muestran aquí mismo, sin salir de tu examen. Toca el botón otra vez para ocultarlas.</p>
+</div>
+</div>
+<script>
+(function () {
+  var btn = document.getElementById('btn-tablas');
+  var visor = document.getElementById('tablas-visor');
+  var frame = document.getElementById('tablas-frame');
+  if (!btn || !visor || !frame) return;
+  btn.addEventListener('click', function () {
+    var abrir = visor.hidden;
+    if (abrir && !frame.getAttribute('src')) {
+      // Carga diferida: el PDF solo se pide la primera vez que se abre.
+      frame.setAttribute('src', frame.getAttribute('data-src'));
+    }
+    visor.hidden = !abrir;
+    btn.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+  });
+})();
+</script>
+{% endif %}

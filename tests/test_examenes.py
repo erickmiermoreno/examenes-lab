@@ -1549,6 +1549,7 @@ def test_tablas_pdf_boton_solo_con_pdf_y_acceso():
     aid = attempt_id_from(r)
     html = c.get(f"/intento/{aid}").data.decode()
     assert "tablas.pdf" not in html
+    assert 'id="tablas-visor"' not in html
     assert c.get(f"/materia/{ids['materia']}/tablas.pdf").status_code == 404
     # admin sube el PDF en Editar materia
     admin_id = make_user(email="admin@prueba.mx", name="Admin",
@@ -1567,6 +1568,14 @@ def test_tablas_pdf_boton_solo_con_pdf_y_acceso():
     html = c.get(f"/intento/{aid}").data.decode()
     assert "Tablas e información del examen" in html
     assert f"/materia/{ids['materia']}/tablas.pdf" in html
+    # visor incrustado en la misma página, sin abrir pestañas
+    assert 'id="tablas-visor"' in html
+    assert 'class="tablas-frame"' in html
+    assert 'target="_blank"' not in html
+    # también en el resumen, incrustado
+    html = c.get(f"/intento/{aid}/resumen").data.decode()
+    assert 'id="tablas-visor"' in html
+    assert 'target="_blank"' not in html
     r = c.get(f"/materia/{ids['materia']}/tablas.pdf")
     assert r.status_code == 200
     assert r.mimetype == "application/pdf"
