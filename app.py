@@ -1237,6 +1237,117 @@ def get_or_create_topic(s, chapter_id, name):
     return topic
 
 
+# ---------------------------------------------------------------- sesión única (validación contra el portal)
+# La sesión compartida que pone el portal trae session_token y
+# session_exempt. En cada petición con central_id (y sin exención) se
+# valida el token contra el portal: si el alumno inició sesión en otro
+# dispositivo, el portal rotó su token y esta sesión se cierra aquí.
+# Exentos: session_exempt (dueño y administrativos aprobados, según el
+# portal), is_owner y el admin local de esta app (is_admin en sesión lo
+# acaba de refrescar la vinculación SSO desde la tabla local; en
+# Academia/Exámenes es is_admin_effective). Un intento de examen en
+# curso no se toca: solo se cierra la sesión, los datos quedan en el
+# servidor y el alumno retoma al volver a entrar.
+import hashlib as _hashlib
+import json as _json
+import time as _time
+import urllib.parse as _urlparse
+import urllib.request as _urlrequest
+
+_SINGLE_SESSION_CACHE = {}
+_SINGLE_SESSION_TTL = 20  # segundos; solo respuestas definitivas
+
+
+def _portal_session_valid(central_id, token):
+    """Valida (central_id, session_token) contra el portal.
+
+    True = válida (o exenta según el portal), False = inválida
+    definitiva (se inició sesión en otro dispositivo, o sesión vieja
+    sin token que el portal ya no reconoce: se manda token vacío y se
+    respeta su respuesta), None = no se pudo validar.
+
+    FAIL-OPEN documentado: si el portal no responde (error de red,
+    timeout de 1.5 s, 5xx —incluido el 503 de «sin token configurado»—
+    o 403 de token interno malo), se devuelve None y la petición pasa:
+    una caída del portal no tumba las apps y el candado se reanuda en
+    cuanto el portal vuelva. Solo un valid=false explícito cierra.
+    Caché en memoria de 20 s por (central_id, hash del token), solo
+    para respuestas definitivas; los fallos no se cachean.
+    """
+    token = token or ""
+    key = (central_id, _hashlib.sha256(token.encode("utf-8")).hexdigest())
+    now = _time.monotonic()
+    hit = _SINGLE_SESSION_CACHE.get(key)
+    if hit is not None and hit[0] > now:
+        return hit[1]
+    base = (os.environ.get("PORTAL_INTERNAL_URL")
+            or "http://127.0.0.1:8001").rstrip("/")
+    query = _urlparse.urlencode({"central_id": central_id,
+                                 "session_token": token})
+    req = _urlrequest.Request(
+        f"{base}/internal/sesion/validar?{query}",
+        headers={"X-Internal-Token":
+                 os.environ.get("INTERNAL_DELETE_TOKEN") or ""})
+    try:
+        with _urlrequest.urlopen(req, timeout=1.5) as resp:
+            data = _json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None  # fail-open: ver docstring
+    if not isinstance(data, dict) or "valid" not in data:
+        return None
+    valid = bool(data["valid"]) or bool(data.get("exempt"))
+    if len(_SINGLE_SESSION_CACHE) > 1000:
+        _SINGLE_SESSION_CACHE.clear()
+    _SINGLE_SESSION_CACHE[key] = (now + _SINGLE_SESSION_TTL, valid)
+    return valid
+
+
+def _single_session_guard():
+    """Cierra la sesión si el portal dice que el token ya no es válido.
+
+    Se llama desde el before_request de vinculación SSO, ya con el
+    usuario local vinculado (y sus flags en sesión). /salud, /static e
+    /internal/* nunca se bloquean. En /login local solo se limpia la
+    sesión y se deja ver el formulario (sin bucle de redirecciones);
+    en el resto se redirige al login del portal con el aviso.
+    """
+    path = request.path
+    if (path == "/salud" or path.startswith("/static")
+            or path.startswith("/internal/")):
+        return None
+    if (session.get("session_exempt") or session.get("is_owner")
+            or session.get("is_admin")):
+        return None
+    if _portal_session_valid(session.get("central_id"),
+                             session.get("session_token")) is not False:
+        return None
+    session.clear()
+    flash("Tu sesión se cerró porque iniciaste sesión en otro dispositivo",
+          "error")
+    if path == "/login":
+        return None
+    return redirect("https://lab.amat.mx/login")
+
+
+def _local_login_blocked(user):
+    """Login local de emergencia: solo admin/dueño locales.
+
+    Si la cuenta local ya está vinculada al portal (central_id) y no es
+    admin efectivo ni dueño, el login local se rechaza y se manda al
+    portal: así nadie se salta la sesión única con una contraseña
+    local vieja (la de las cuentas creadas por SSO ya es aleatoria;
+    esto cierra las cuentas locales previas ya vinculadas). Las
+    cuentas locales sin central_id (aún no vinculadas) y los
+    admin/dueño locales sí pueden entrar por aquí en emergencia.
+    """
+    if not getattr(user, "central_id", None):
+        return False
+    effective = getattr(user, "is_admin_effective", None)
+    if effective is None:
+        effective = bool(user.is_admin) or bool(user.is_owner)
+    return not effective
+
+
 # ---------------------------------------------------------------- sesión compartida (SSO del portal)
 @app.before_request
 def _link_shared_session():
@@ -1362,6 +1473,9 @@ def _link_shared_session():
             session["is_owner"] = bool(user.is_owner)
     finally:
         s.close()
+    _cierre_sesion_unica = _single_session_guard()
+    if _cierre_sesion_unica is not None:
+        return _cierre_sesion_unica
     apps = session.get("apps") or {}
     if apps.get("examenes", True) is False:
         exempt = (request.path in ("/login", "/registro", "/salir",
@@ -1395,6 +1509,9 @@ def login():
         try:
             user = find_user_by_login(s, request.form.get("login"))
             if user and user.check_password(request.form.get("password", "")):
+                if _local_login_blocked(user):
+                    flash("Tu cuenta entra desde lab.amat.mx: inicia sesión ahí con tu cuenta de siempre.", "error")
+                    return render_template("login.html")
                 session.permanent = True
                 session["user_id"] = user.id
                 session["is_admin"] = bool(user.is_admin_effective)

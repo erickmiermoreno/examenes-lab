@@ -195,3 +195,25 @@ reiniciar el servicio y verificar 200; el push a GitHub es respaldo
 (snapshot), no despliega. `render.yaml` queda solo como referencia
 alternativa (Render ya no es el destino; plan `basic-256mb` para bases
 nuevas).
+
+
+## Sesión única (validación contra el portal)
+
+La sesión compartida del portal trae `session_token` y `session_exempt`.
+En cada petición con `central_id` y sin exención (dueño, administrativos
+aprobados vía `session_exempt`, o admin local de esta app), el
+`before_request` de vinculación SSO valida el token contra
+`GET {PORTAL_INTERNAL_URL}/internal/sesion/validar` (env
+`PORTAL_INTERNAL_URL`, default `http://127.0.0.1:8001`; header
+`X-Internal-Token` con `INTERNAL_DELETE_TOKEN`), con caché en memoria
+de 20 s por (central_id, hash del token) y timeout de 1.5 s. Si el
+portal responde `valid=false` (se inició sesión en otro dispositivo),
+se limpia la sesión, se avisa «Tu sesión se cerró porque iniciaste
+sesión en otro dispositivo» y se redirige a https://lab.amat.mx/login
+(en `/login` local solo se limpia y se deja ver el formulario;
+`/salud`, `/static` e `/internal/*` nunca se bloquean). **Fail-open:**
+si el portal no responde (red, timeout, 5xx, 403), la petición pasa;
+una caída del portal no tumba la app y el candado se reanuda al volver.
+El login local queda de emergencia solo para admin/dueño locales: un
+alumno ya vinculado al portal (`central_id`) es rechazado y mandado a
+lab.amat.mx. Pruebas: `tests/test_sesion_unica.py`.
