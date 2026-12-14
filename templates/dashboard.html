@@ -25,7 +25,9 @@
 {% if row.acceso %}
 <a class="btn" href="/materia/{{ row.materia.id }}">Entrar →</a>
 {% else %}
-<span class="btn disabled">Sin acceso — Pregunta cómo desbloquearla</span>
+<p>Esta materia se desbloquea al inscribirte. Escríbenos y te contamos cómo entrar.</p>
+<a class="btn" href="https://wa.me/525555440751?text={{ ('Hola, quiero desbloquear ' ~ row.materia.nombre ~ ' en Prácticas de exámenes')|urlencode }}" target="_blank" rel="noopener">Pide tu desbloqueo</a>
+<p class="muted">o escríbenos a <a href="mailto:info@amat.mx">info@amat.mx</a></p>
 {% endif %}
 </section>
 {% endfor %}

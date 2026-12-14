@@ -214,7 +214,12 @@ def test_guardia_apagado_403_y_rutas_necesarias():
     set_central_session(c, apps={"examenes": False})
     assert c.get("/mis-examenes").status_code == 403
     assert c.get("/").status_code == 403
-    assert "Sin acceso a Exámenes" in c.get("/mis-examenes").get_data(as_text=True)
+    sin_html = c.get("/mis-examenes").get_data(as_text=True)
+    assert "Sin acceso a Exámenes" in sin_html
+    assert "Pide tu desbloqueo" in sin_html
+    assert "wa.me/525555440751?text=" in sin_html
+    assert "info@amat.mx" in sin_html
+    assert "Pregunta al administrador" not in sin_html
     # Rutas necesarias exentas:
     assert c.get("/salud").status_code == 200
     assert c.get("/login").status_code == 200
@@ -252,10 +257,17 @@ def test_guardia_encendido_alumno_entra():
 def test_login_respaldo_y_registro_redirect():
     c = fresh_client()
     make_user(email="ana@prueba.mx", phone="+525512345678", name="Ana")
+    home = c.get("/").get_data(as_text=True)
+    assert "Entrena con problemas prácticos por materia y tema, con " \
+        "cronómetro, tablas del examen y diagnóstico al final." in home
+    assert "piloto" not in home
     r = c.get("/login")
     html = r.get_data(as_text=True)
     assert "Entrar desde el Laboratorio" in html
-    assert "Acceso directo (solo emergencias)" in html
+    assert "Entra desde el Laboratorio AMAT con tu cuenta de siempre." in html
+    assert "<summary>Acceso directo</summary>" in html
+    assert "Solo si el Laboratorio no responde." in html
+    assert "cuenta local" not in html
     r = c.get("/registro")
     assert r.status_code == 302
     assert r.headers["Location"] == "https://lab.amat.mx/registro"
@@ -266,7 +278,9 @@ def test_login_respaldo_y_registro_redirect():
     r = login_local(c, "ana@prueba.mx", pw="mala")
     assert "incorrectos" in r.get_data(as_text=True)
     r = login_local(c, "nadie@prueba.mx")
-    assert "cuenta local" in r.get_data(as_text=True)
+    flash_html = r.get_data(as_text=True)
+    assert "Todavía no tienes acceso aquí" in flash_html
+    assert "cuenta local" not in flash_html
 
 
 def test_normalize_phone_e164():
@@ -988,7 +1002,14 @@ def test_materia_sin_acceso_apagada_y_url_bloqueada():
     s.close()
     html = c.get("/mis-examenes").get_data(as_text=True)
     assert "Exam P (SOA)" in html  # se ve…
-    assert "Sin acceso — Pregunta cómo desbloquearla" in html  # apagada
+    # Apagada: beneficio + botón de desbloqueo con la materia prellenada:
+    assert "Esta materia se desbloquea al inscribirte. Escríbenos y te " \
+        "contamos cómo entrar." in html
+    assert "Pide tu desbloqueo" in html
+    assert "wa.me/525555440751?text=" in html
+    assert "desbloquear%20Exam%20P%20%28SOA%29%20en%20Pr%C3%A1cticas" in html
+    assert "info@amat.mx" in html
+    assert "Sin acceso — Pregunta cómo desbloquearla" not in html
     assert f"/materia/{otra_id}" not in html  # sin enlace
     assert f"/materia/{ids['materia']}" in html  # la habilitada sí enlaza
     # La tarjeta del alumno no muestra modo examen ni conteo de banco:

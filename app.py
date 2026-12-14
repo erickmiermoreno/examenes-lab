@@ -1,14 +1,14 @@
 """
 Exámenes — Laboratorio AMAT (examenes.lab.amat.mx).
 
-Plataforma de exámenes por materia (piloto: Exam FM SOA). En vivo desde
+Plataforma de exámenes por materia. En vivo desde
 el 2026-12-12. El alumno ve todas las materias activas; las que no tiene
 habilitadas se ven apagadas y no puede entrar. Admin/dueño acceden a
 todas.
 
 Reglas de negocio:
 - Cada materia tiene su banco de preguntas clasificadas módulo →
-  capítulo → tema (outcome y skill opcionales, del piloto FM) y su
+  capítulo → tema (outcome y skill opcionales) y su
   configuración de modo examen (preguntas/minutos). Los códigos de
   módulo son únicos por materia.
 - Reactivos: entran «pendientes» (CSV o manual; el admin puede aprobar
@@ -1407,9 +1407,8 @@ def login():
                 # La cuenta local solo se crea al entrar por SSO desde el
                 # portal: quien se registró en el Laboratorio y nunca
                 # entró aquí no tiene cuenta local todavía.
-                flash("No tienes una cuenta local en esta app todavía. Si te "
-                      "registraste en el Laboratorio, entra desde "
-                      "lab.amat.mx para crearla.", "error")
+                flash("Todavía no tienes acceso aquí. Entra desde "
+                      "lab.amat.mx con tu cuenta de siempre.", "error")
         finally:
             s.close()
     return render_template("login.html")
