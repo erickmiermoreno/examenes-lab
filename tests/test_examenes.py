@@ -1786,3 +1786,20 @@ def test_parrafos_tabla_katex_multilinea_intacta():
     # matemática en línea multilínea tampoco se parte
     html = str(appmod.parrafos_filter("Sea $x =\n1$ y $y=2$.\n\nOtro."))
     assert "$x =\n1$" in html and html.count('<p class="para">') == 2
+
+
+def test_login_ojito_mostrar_contrasena():
+    c = fresh_client()
+    html = c.get("/login").get_data(as_text=True)
+    # Un solo campo de contraseña (login local de respaldo) con ojito.
+    assert html.count('type="password"') == 1
+    assert 'id="password" name="password"' in html
+    assert '<button type="button" class="password-toggle"' in html
+    assert 'aria-label="Mostrar contraseña"' in html
+    assert 'aria-pressed="false"' in html
+    assert 'aria-controls="password"' in html
+    # Alterna password/text y el aria-label entre mostrar/ocultar.
+    assert "input.type = show ? 'text' : 'password'" in html
+    assert "'Ocultar contraseña' : 'Mostrar contraseña'" in html
+    # Diseño AMAT: rojo del ojito.
+    assert ".password-toggle{" in html and "color:#F45355" in html

@@ -1,5 +1,16 @@
 {% extends "base.html" %}
 {% block content %}
+<style>
+.password-field{position:relative}
+.password-field input{padding-right:48px}
+.password-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);margin-top:0;padding:8px;background:transparent;color:#F45355;border:0;border-radius:9px;line-height:0}
+.password-toggle:hover{background:#F6F6F7;color:#D93A3C}
+.password-toggle:focus-visible{outline:2px solid #F45355;outline-offset:1px}
+.password-toggle svg{width:22px;height:22px}
+.password-toggle .icon-eye-off{display:none}
+.password-toggle[aria-pressed="true"] .icon-eye{display:none}
+.password-toggle[aria-pressed="true"] .icon-eye-off{display:block}
+</style>
 <h1>Iniciar sesión</h1>
 <div class="card">
 <p>Entra desde el Laboratorio AMAT con tu cuenta de siempre.</p>
@@ -11,8 +22,30 @@
 <p class="muted">Solo si el Laboratorio no responde.</p>
 <form method="post">
 <label>Correo o celular<input name="login" required placeholder="tu@correo.com o +52 55 1234 5678"></label>
-<label>Contraseña<input type="password" name="password" required></label>
+<label for="password">Contraseña</label>
+<div class="password-field">
+<input type="password" id="password" name="password" required autocomplete="current-password">
+<button type="button" class="password-toggle" aria-label="Mostrar contraseña" aria-pressed="false" aria-controls="password" title="Mostrar contraseña">
+<svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+<svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 8 10 8a9.74 9.74 0 0 0 5.39-1.61"/><path d="m2 2 20 20"/><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/></svg>
+</button>
+</div>
 <button>Entrar</button>
 </form>
 </details>
+<script>
+(function () {
+  var toggle = document.querySelector('.password-toggle');
+  var input = document.getElementById('password');
+  if (!toggle || !input) return;
+  toggle.addEventListener('click', function () {
+    var show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    toggle.setAttribute('aria-label', show ? 'Ocultar contraseña' : 'Mostrar contraseña');
+    toggle.setAttribute('title', show ? 'Ocultar contraseña' : 'Mostrar contraseña');
+    toggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+    input.focus();
+  });
+})();
+</script>
 {% endblock %}
