@@ -821,20 +821,51 @@ def fecha_hora_filter(value):
     return to_cdmx(value).strftime("%d/%m/%Y %H:%M") if value else "—"
 
 
+_MATH_SEGMENT_RE = re.compile(
+    r"\$\$.*?\$\$"                      # bloque $$...$$ (tablas array)
+    r"|\\\[.*?\\\]"                     # bloque \[...\]
+    r"|\\\((?:(?!\n\s*\n).)*?\\\)"      # en línea \(...\)
+    r"|\$(?:(?!\n\s*\n)[^$])*?\$",      # en línea $...$
+    re.DOTALL)
+
+
 @app.template_filter("parrafos")
 def parrafos_filter(value):
     """Párrafos reales en servidor: doble salto = <p>, salto simple =
     <br>. El texto se escapa siempre (nunca HTML del contenido); KaTeX
     renderiza $...$ sobre el texto ya escapado. Reemplaza al CSS
-    pre-line, que no daba separación visual de párrafo."""
+    pre-line, que no daba separación visual de párrafo.
+
+    Los bloques matemáticos ($$...$$, \\[...\\], $...$, \\(...\\)) van
+    como unidad intacta, con sus saltos de línea literales: meterles
+    <br>/<p> parte el texto en varios nodos y el auto-render de KaTeX
+    ya no encuentra el delimitador completo (las tablas array se veían
+    como código crudo)."""
     text = (value or "").replace("\r\n", "\n").strip()
     if not text:
         return Markup("")
-    parts = re.split(r"\n\s*\n", text)
+    paragraphs = [[]]  # lista de párrafos; cada uno, fragmentos HTML
+    pos = 0
+    for match in _MATH_SEGMENT_RE.finditer(text):
+        _append_text(paragraphs, text[pos:match.start()])
+        paragraphs[-1].append(str(escape(match.group(0))))
+        pos = match.end()
+    _append_text(paragraphs, text[pos:])
     html = "".join(
-        '<p class="para">' + str(escape(part.strip())).replace("\n", "<br>") + "</p>"
-        for part in parts if part.strip())
+        '<p class="para">' + "".join(fragments).strip() + "</p>"
+        for fragments in paragraphs if "".join(fragments).strip())
     return Markup(html)
+
+
+def _append_text(paragraphs, chunk):
+    """Texto fuera de matemáticas: doble salto abre párrafo nuevo y el
+    salto simple se vuelve <br>, siempre escapado."""
+    for i, part in enumerate(re.split(r"\n\s*\n", chunk)):
+        if i:
+            paragraphs.append([])
+        if part:
+            paragraphs[-1].append(
+                str(escape(part)).replace("\n", "<br>"))
 
 
 def find_user_by_login(s, login):

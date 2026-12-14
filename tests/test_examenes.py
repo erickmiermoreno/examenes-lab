@@ -1723,3 +1723,28 @@ def test_parrafos_servidor_escapa_html():
     assert html.count('<p class="para">') == 2
     assert "&lt;script&gt;" in html and "<script>" not in html
     assert "Dos $x^2$.<br>Tres." in html
+
+
+def test_parrafos_tabla_katex_multilinea_intacta():
+    # Tabla array multilínea (como P-SOA25-587/308): el bloque $$...$$
+    # debe quedar en un solo nodo de texto, sin <br>/<p> internos, o el
+    # auto-render de KaTeX no lo compila y se ve el código crudo.
+    stem = (
+        "The probabilities are:\n\n"
+        "$$\\begin{array}{lccc}\\hline\n"
+        "\\text{Afternoon Route (miles)} & 0 & 5 & 10 \\\\\n"
+        "\\text{Morning Route 5 miles} & 0 & 2p & 3p \\\\\n"
+        "\\text{Morning Route 40 miles} & q & 0 & 0 \\\\\\hline\\end{array}$$\n\n"
+        "Calculate the variance <b>now</b>.")
+    html = str(appmod.parrafos_filter(stem))
+    assert html.count('<p class="para">') == 3
+    block = html.split("$$")[1]
+    assert "<br>" not in block and "</p>" not in block
+    assert "\\begin{array}{lccc}\\hline\n" in html
+    assert "\\\\\n\\text{Morning Route 40 miles}" in html
+    # el & y el HTML del contenido siguen escapados
+    assert "&amp; 0 &amp; 5" in html
+    assert "&lt;b&gt;now&lt;/b&gt;" in html and "<b>" not in html
+    # matemática en línea multilínea tampoco se parte
+    html = str(appmod.parrafos_filter("Sea $x =\n1$ y $y=2$.\n\nOtro."))
+    assert "$x =\n1$" in html and html.count('<p class="para">') == 2
