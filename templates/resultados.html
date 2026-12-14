@@ -2,7 +2,7 @@
 {% block content %}
 {% if is_admin_view %}<p><a href="/admin/intentos">← Intentos de alumnos</a></p>{% endif %}
 <h1>Resultados · {{ attempt.kind_label }}</h1>
-<p class="muted">{{ attempt.filter_label }}
+<p class="muted">{{ attempt.snap_materia }}{% if is_admin_view %} · {{ attempt.filter_label }}{% endif %}
 {% if is_admin_view and student %} · Alumno: {{ student.name }}{% if student.email %} ({{ student.email }}){% endif %}{% endif %}
 · Inicio: {{ attempt.started_at|fecha_hora }} · Entrega: {{ attempt.submitted_at|fecha_hora }} (hora de México)</p>
 
@@ -11,34 +11,34 @@
 <p>Banda general: <strong>{{ band }}</strong> <span class="muted">(Bajo &lt;60% · Intermedio 60–&lt;80% · Alto ≥80%)</span></p>
 </div>
 
-{% macro breakdown_table(title, rows) %}
-<h2>{{ title }}</h2>
-<div class="card">
-<table><tr><th>Grupo</th><th>Correctas</th><th>%</th><th>Banda</th><th></th></tr>
+{% macro breakdown_table(title, rows, detalle=False) %}
+{% if detalle %}<details class="card"><summary>{{ title }} ▸</summary>
+{% else %}<h2>{{ title }}</h2><div class="card">{% endif %}
+<table><tr><th>Grupo</th><th>Correctas</th><th>%</th><th>Banda</th>{% if not detalle %}<th></th>{% endif %}</tr>
 {% for g in rows %}
 <tr><td>{{ g.label }}</td><td>{{ g.correct }}/{{ g.total }}</td><td>{{ g.percent }}%</td>
 <td>{% if g.band == 'Alto' %}<span class="badge ok">Alto</span>{% elif g.band == 'Intermedio' %}<span class="badge">Intermedio</span>{% else %}<span class="badge bad">Bajo</span>{% endif %}</td>
-<td>{% if g.small %}<span class="muted">muestra pequeña (menos de 5): interpreta con cuidado</span>{% endif %}</td></tr>
+{% if not detalle %}<td>{% if g.small %}<span class="muted">muestra pequeña (menos de 5): interpreta con cuidado</span>{% endif %}</td>{% endif %}</tr>
 {% endfor %}</table>
-</div>
+{% if detalle %}</details>{% else %}</div>{% endif %}
 {% endmacro %}
 
 {{ breakdown_table("Por módulo", by_module) }}
-{{ breakdown_table("Por capítulo", by_chapter) }}
-{{ breakdown_table("Por tema", by_topic) }}
+{{ breakdown_table("Detalle por capítulo", by_chapter, detalle=True) }}
+{{ breakdown_table("Detalle por tema", by_topic, detalle=True) }}
 
 <h2>Revisión pregunta por pregunta</h2>
 {% for r in rows %}
 {% set imgs = row_images.get(r.id, []) %}
 <div class="card">
-<p class="muted" style="margin-top:0">{{ r.position }}. {{ r.snap_module }} · {{ r.snap_chapter }} · {{ r.snap_topic }}
-{% if r.flagged %} · ⚑ marcada{% endif %}</p>
+{% if is_admin_view %}<p class="muted" style="margin-top:0">{{ r.position }}. {{ r.snap_module }} · {{ r.snap_chapter }} · {{ r.snap_topic }}{% if r.flagged %} · ⚑ marcada{% endif %}</p>
 <h3 style="margin:4px 0">{{ r.snap_title }}</h3>
-<div class="richtext">{{ r.snap_stem }}</div>
+{% else %}<h3 style="margin:4px 0">Problema {{ r.position }}{% if r.flagged %} · ⚑ marcada{% endif %}</h3>{% endif %}
+<div class="richtext">{{ r.snap_stem|parrafos }}</div>
 {% if 'enunciado' in imgs %}<img class="qimg" src="/intento-pregunta/{{ r.id }}/imagen/enunciado" alt="Imagen del enunciado">{% endif %}
 {% for letter, text in r.options() %}
 <p class="option {% if letter == r.snap_answer_key %}correct{% elif letter == r.selected_answer %}incorrect{% endif %}">
-<strong>{{ letter }}.</strong> <span class="richtext">{{ text }}</span>
+<strong>{{ letter }}.</strong> <span class="richtext">{{ text|parrafos }}</span>
 {% if letter == r.snap_answer_key %} <span class="badge ok">clave</span>{% endif %}
 {% if letter == r.selected_answer %} <span class="badge">tu respuesta</span>{% endif %}
 {% set slot = 'opcion_' + letter|lower %}
@@ -49,7 +49,7 @@
 · Clave: <strong>{{ r.snap_answer_key }}</strong> ·
 {% if r.is_correct %}<span class="badge ok">Correcta</span>{% else %}<span class="badge bad">Incorrecta</span>{% endif %}</p>
 <h4>Solución</h4>
-<div class="richtext">{{ r.snap_solution }}</div>
+<div class="richtext">{{ r.snap_solution|parrafos }}</div>
 {% if 'solucion' in imgs %}<img class="qimg" src="/intento-pregunta/{{ r.id }}/imagen/solucion" alt="Imagen de la solución">{% endif %}
 {% if not is_admin_view %}
 <details class="report">

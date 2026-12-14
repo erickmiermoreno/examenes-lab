@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Resumen {% if attempt.kind == 'simulado' %}del examen{% else %}de práctica{% endif %}</h1>
-<p class="muted">{{ attempt.filter_label }} · Inicio: {{ attempt.started_at|fecha_hora }} (hora de México)
+<p class="muted">{{ attempt.snap_materia }} · Inicio: {{ attempt.started_at|fecha_hora }} (hora de México)
 {% if attempt.expires_at %} · Vence: {{ attempt.expires_at|fecha_hora }}{% endif %}</p>
 
 {% if expires_ms or tiene_tablas %}
@@ -15,12 +15,11 @@
 <div class="card">
 <p style="margin-top:0"><strong>{{ total - blanks }}</strong> contestada(s) · <strong>{{ blanks }}</strong> en blanco · <strong>{{ flagged }}</strong> marcada(s) para revisar.</p>
 <table>
-<tr><th>#</th><th>Pregunta</th><th>Tema</th><th>Estado</th><th></th></tr>
+<tr><th>#</th><th>Pregunta</th><th>Estado</th><th></th></tr>
 {% for r in rows %}
 <tr>
 <td>{{ r.position }}</td>
-<td>{{ r.snap_title }}</td>
-<td>{{ r.snap_topic }}</td>
+<td>Problema {{ r.position }}</td>
 <td>
 {% if r.selected_answer %}<span class="badge ok">Contestada: {{ r.selected_answer }}</span>{% else %}<span class="badge bad">En blanco</span>{% endif %}
 {% if r.flagged %} <span class="badge">⚑ Marcada</span>{% endif %}

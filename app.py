@@ -94,6 +94,7 @@ from sqlalchemy import (
     String, Text, UniqueConstraint, case, create_engine, func,
 )
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
+from markupsafe import Markup, escape
 from werkzeug.security import check_password_hash, generate_password_hash
 
 # ---------------------------------------------------------------- config
@@ -820,6 +821,22 @@ def fecha_hora_filter(value):
     return to_cdmx(value).strftime("%d/%m/%Y %H:%M") if value else "—"
 
 
+@app.template_filter("parrafos")
+def parrafos_filter(value):
+    """Párrafos reales en servidor: doble salto = <p>, salto simple =
+    <br>. El texto se escapa siempre (nunca HTML del contenido); KaTeX
+    renderiza $...$ sobre el texto ya escapado. Reemplaza al CSS
+    pre-line, que no daba separación visual de párrafo."""
+    text = (value or "").replace("\r\n", "\n").strip()
+    if not text:
+        return Markup("")
+    parts = re.split(r"\n\s*\n", text)
+    html = "".join(
+        '<p class="para">' + str(escape(part.strip())).replace("\n", "<br>") + "</p>"
+        for part in parts if part.strip())
+    return Markup(html)
+
+
 def find_user_by_login(s, login):
     """Busca por correo o por celular. El celular se busca por candidatos
     en orden (E.164 y luego el pelado mexicano transitorio), así entra
@@ -1474,6 +1491,18 @@ def materia_view(materia_id):
         s.close()
 
 
+def _instrucciones(s, materia, kind, cantidad, minutos, form_data):
+    """Aviso previo (Erick 2026-12-14): instrucciones simples y botón
+    COMENZAR. El intento y el temporizador arrancan al dar COMENZAR,
+    no al elegir el modo."""
+    accion = ("examen" if kind == "simulado" else "practica")
+    return render_template(
+        "instrucciones.html", materia=materia, kind=kind,
+        cantidad=cantidad, minutos=minutos, form_data=form_data,
+        comenzar_url=url_for(f"comenzar_{accion}", materia_id=materia.id),
+        tiene_tablas=_materia_tiene_tablas(s, materia.id))
+
+
 def _start_examen(s, materia):
     pool = approved_questions(s, materia.id).all()
     if not pool:
@@ -1502,53 +1531,101 @@ def _start_examen(s, materia):
 def start_examen(materia_id):
     s = db()
     try:
+        materia = _materia_o_403(s, materia_id)
+        pool = approved_questions(s, materia.id).count()
+        if not pool:
+            flash(f"Todavía no hay preguntas aprobadas en {materia.nombre}.",
+                  "error")
+            return redirect(url_for("materia_view", materia_id=materia.id))
+        return _instrucciones(s, materia, "simulado",
+                              min(materia.exam_preguntas, pool),
+                              materia.exam_minutos, [])
+    finally:
+        s.close()
+
+
+@app.route("/materia/<int:materia_id>/examen/comenzar", methods=["POST"])
+@login_required
+def comenzar_examen(materia_id):
+    s = db()
+    try:
         return _start_examen(s, _materia_o_403(s, materia_id))
     finally:
         s.close()
 
 
+def _validar_practica(s, materia):
+    """Valida la práctica pedida. Devuelve (topics, pool, cantidad,
+    minutos) o una respuesta de redirección con el error."""
+    topic_ids = [int(t) for t in request.form.getlist("tema_ids")
+                 if t.isdigit()]
+    cantidad = request.form.get("cantidad", type=int)
+    tiempo = (request.form.get("tiempo") or "ilimitado").strip()
+    minutos = request.form.get("minutos", type=int)
+    if not topic_ids:
+        flash("Elige al menos un tema para practicar.", "error")
+        return redirect(url_for("materia_view", materia_id=materia.id))
+    topics = (s.query(Topic).join(Chapter).join(Module)
+              .filter(Topic.id.in_(topic_ids),
+                      Module.materia_id == materia.id).all())
+    if len(topics) != len(set(topic_ids)):
+        flash("Alguno de esos temas no pertenece a esta materia.", "error")
+        return redirect(url_for("materia_view", materia_id=materia.id))
+    pool = approved_questions(s, materia.id).filter(
+        Question.topic_id.in_(topic_ids)).all()
+    if not pool:
+        flash("No hay preguntas aprobadas en los temas elegidos todavía.",
+              "error")
+        return redirect(url_for("materia_view", materia_id=materia.id))
+    if not cantidad or cantidad < 1 or cantidad > len(pool):
+        flash(f"El número de preguntas debe estar entre 1 y {len(pool)} "
+              f"(las aprobadas disponibles en los temas elegidos).",
+              "error")
+        return redirect(url_for("materia_view", materia_id=materia.id))
+    if tiempo == "cuenta":
+        if not minutos or not (1 <= minutos <= 600):
+            flash("Los minutos de la cuenta regresiva deben estar entre "
+                  "1 y 600.", "error")
+            return redirect(url_for("materia_view", materia_id=materia.id))
+    else:
+        minutos = None
+    return topics, pool, cantidad, minutos
+
+
 @app.route("/materia/<int:materia_id>/practica/iniciar", methods=["POST"])
 @login_required
 def start_practica_materia(materia_id):
+    """Aviso previo de práctica: valida y muestra instrucciones; el
+    intento arranca con COMENZAR."""
+    s = db()
+    try:
+        materia = _materia_o_403(s, materia_id)
+        resultado = _validar_practica(s, materia)
+        if not isinstance(resultado, tuple):
+            return resultado
+        topics, pool, cantidad, minutos = resultado
+        form_data = [("tema_ids", str(t.id)) for t in topics] + [
+            ("cantidad", str(cantidad)),
+            ("tiempo", "cuenta" if minutos else "ilimitado"),
+            ("minutos", str(minutos or ""))]
+        return _instrucciones(s, materia, "practica", cantidad, minutos,
+                              form_data)
+    finally:
+        s.close()
+
+
+@app.route("/materia/<int:materia_id>/practica/comenzar", methods=["POST"])
+@login_required
+def comenzar_practica(materia_id):
     """Práctica: uno o varios temas, cantidad y tiempo ilimitado o
     cuenta regresiva. Retroalimentación solo al final."""
     s = db()
     try:
         materia = _materia_o_403(s, materia_id)
-        topic_ids = [int(t) for t in request.form.getlist("tema_ids")
-                     if t.isdigit()]
-        cantidad = request.form.get("cantidad", type=int)
-        tiempo = (request.form.get("tiempo") or "ilimitado").strip()
-        minutos = request.form.get("minutos", type=int)
-        if not topic_ids:
-            flash("Elige al menos un tema para practicar.", "error")
-            return redirect(url_for("materia_view", materia_id=materia.id))
-        topics = (s.query(Topic).join(Chapter).join(Module)
-                  .filter(Topic.id.in_(topic_ids),
-                          Module.materia_id == materia.id).all())
-        if len(topics) != len(set(topic_ids)):
-            flash("Alguno de esos temas no pertenece a esta materia.",
-                  "error")
-            return redirect(url_for("materia_view", materia_id=materia.id))
-        pool = approved_questions(s, materia.id).filter(
-            Question.topic_id.in_(topic_ids)).all()
-        if not pool:
-            flash("No hay preguntas aprobadas en los temas elegidos "
-                  "todavía.", "error")
-            return redirect(url_for("materia_view", materia_id=materia.id))
-        if not cantidad or cantidad < 1 or cantidad > len(pool):
-            flash(f"El número de preguntas debe estar entre 1 y "
-                  f"{len(pool)} (las aprobadas disponibles en los temas "
-                  f"elegidos).", "error")
-            return redirect(url_for("materia_view", materia_id=materia.id))
-        if tiempo == "cuenta":
-            if not minutos or not (1 <= minutos <= 600):
-                flash("Los minutos de la cuenta regresiva deben estar "
-                      "entre 1 y 600.", "error")
-                return redirect(url_for("materia_view",
-                                        materia_id=materia.id))
-        else:
-            minutos = None
+        resultado = _validar_practica(s, materia)
+        if not isinstance(resultado, tuple):
+            return resultado
+        topics, pool, cantidad, minutos = resultado
         chosen = SystemRandom().sample(pool, cantidad)
         nombres = ", ".join(sorted(t.name for t in topics))
         label = f"{materia.nombre} · Práctica · {nombres}"
@@ -1565,7 +1642,26 @@ def start_practica_materia(materia_id):
 @app.route("/simulado/iniciar", methods=["POST"])
 @login_required
 def start_simulado():
-    """Compatibilidad: modo examen de la materia por defecto."""
+    """Compatibilidad: aviso previo del examen de la materia por defecto."""
+    s = db()
+    try:
+        materia = default_materia(s)
+        if materia is None:
+            flash("Todavía no hay materias configuradas.", "error")
+            return redirect(url_for("dashboard"))
+        _materia_o_403(s, materia.id)
+        pool = approved_questions(s, materia.id).count()
+        return _instrucciones(s, materia, "simulado",
+                              min(materia.exam_preguntas, pool),
+                              materia.exam_minutos, [])
+    finally:
+        s.close()
+
+
+@app.route("/simulado/comenzar", methods=["POST"])
+@login_required
+def comenzar_simulado():
+    """Compatibilidad: comienza el examen de la materia por defecto."""
     s = db()
     try:
         materia = default_materia(s)
@@ -1579,6 +1675,7 @@ def start_simulado():
 
 
 @app.route("/practica/iniciar", methods=["POST"])
+@app.route("/practica/comenzar", methods=["POST"])
 @login_required
 def start_practica():
     """Compatibilidad: práctica de un capítulo o un tema de la materia

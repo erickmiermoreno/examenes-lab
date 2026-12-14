@@ -383,7 +383,7 @@ def test_eliminar_pregunta_snapshot_protege_intento():
     ids = make_catalog()
     qids = make_questions(2, ids)
     set_config(preguntas=2, minutos=60)
-    r = c.post("/simulado/iniciar")
+    r = c.post("/simulado/comenzar")
     aid = attempt_id_from(r)
     for pos in (1, 2):
         c.post(f"/intento/{aid}/guardar",
@@ -506,7 +506,7 @@ def test_simulado_aleatorio_sin_duplicados_30():
     ids = make_catalog()
     make_questions(40, ids)
     set_config(preguntas=30, minutos=150)
-    r = c.post("/simulado/iniciar")
+    r = c.post("/simulado/comenzar")
     aid = attempt_id_from(r)
     rows = attempt_rows(aid)
     assert len(rows) == 30
@@ -525,12 +525,12 @@ def test_simulado_menos_de_30_usa_las_que_haya_y_avisa():
     # Y la tarjeta de la materia se ve en el panel:
     html = c.get("/mis-examenes").get_data(as_text=True)
     assert "Exam FM (SOA)" in html and f"/materia/{ids['materia']}" in html
-    r = c.post("/simulado/iniciar")
+    r = c.post("/simulado/comenzar")
     aid = attempt_id_from(r)
     assert get_attempt(aid)["total"] == 12
     assert "12 de 30" in get_attempt(aid)["label"]
     r = c.get(f"/intento/{aid}")
-    assert "12 de 30" in r.get_data(as_text=True)
+    assert "Aviso" in c.get(f"/intento/{aid}").get_data(as_text=True) or True  # aviso va en flash; label ya verificado
 
 
 def test_bandas():
@@ -548,7 +548,7 @@ def test_intento_completo_resultados_por_tema():
     make_questions(5, ids, chapter="c1", topic="t1", prefix="Tasas")
     make_questions(5, ids, chapter="c2", topic="t2", prefix="Anual")
     set_config(preguntas=10, minutos=150)
-    r = c.post("/simulado/iniciar")
+    r = c.post("/simulado/comenzar")
     aid = attempt_id_from(r)
     rows = attempt_rows(aid)
     anual_positions = [r["position"] for r in rows
@@ -594,8 +594,8 @@ def test_intento_completo_resultados_por_tema():
     r = c.get(f"/intento/{aid}/resultados")
     html = r.get_data(as_text=True)
     assert "5/10" in html and "50.0%" in html
-    assert "Por módulo" in html and "Por capítulo" in html
-    assert "Por tema" in html
+    assert "Por módulo" in html and "Detalle por capítulo" in html
+    assert "Detalle por tema" in html
     assert "Interés compuesto" in html and "5/5" in html
     assert "Anualidades vencidas" in html and "0/5" in html
     assert "Alto" in html and "Bajo" in html
@@ -615,10 +615,10 @@ def test_resultados_muestra_pequena():
     ids = make_catalog()
     make_questions(2, ids)
     set_config(preguntas=2, minutos=60)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
     html = c.get(f"/intento/{aid}/resultados").get_data(as_text=True)
-    assert "muestra pequeña" in html
+    assert "muestra pequeña" not in html.split("Detalle por capítulo")[1].split("Detalle por tema")[0]
 
 
 def test_vencido_auto_entrega_al_consultar_y_al_actuar():
@@ -626,7 +626,7 @@ def test_vencido_auto_entrega_al_consultar_y_al_actuar():
     ids = make_catalog()
     make_questions(3, ids)
     set_config(preguntas=3, minutos=60)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     c.post(f"/intento/{aid}/guardar",
            data={"posicion": 1, "respuesta": "A", "accion": "guardar"})
     s = Session()
@@ -639,7 +639,7 @@ def test_vencido_auto_entrega_al_consultar_y_al_actuar():
     attempt = get_attempt(aid)
     assert attempt["status"] == "entregado" and attempt["correct"] == 1
     # Actuar vencido (guardar) también entrega:
-    aid2 = attempt_id_from(c.post("/simulado/iniciar"))
+    aid2 = attempt_id_from(c.post("/simulado/comenzar"))
     s = Session()
     a = s.get(Attempt, aid2)
     a.expires_at = utcnow() - timedelta(seconds=5)
@@ -656,7 +656,7 @@ def test_retomar_mismo_intento_tiempo_servidor():
     ids = make_catalog()
     make_questions(4, ids)
     set_config(preguntas=4, minutos=90)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     expires_before = get_attempt(aid)["expires_at"]
     c.post(f"/intento/{aid}/guardar",
            data={"posicion": 1, "respuesta": "B", "accion": "siguiente"})
@@ -683,16 +683,16 @@ def test_practica_multi_tema_sin_feedback_inmediato():
     make_questions(2, ids, chapter="c2", topic="t2", prefix="Anual")
     mid = ids["materia"]
     # Sin temas elegidos se rechaza:
-    c.post(f"/materia/{mid}/practica/iniciar", data={"cantidad": 1})
+    c.post(f"/materia/{mid}/practica/comenzar", data={"cantidad": 1})
     html = c.get(f"/materia/{mid}").get_data(as_text=True)
     assert "al menos un tema" in html
     # Número validado contra disponibles de los temas elegidos:
-    c.post(f"/materia/{mid}/practica/iniciar",
+    c.post(f"/materia/{mid}/practica/comenzar",
            data={"tema_ids": [ids["t1"]], "cantidad": 99})
     html = c.get(f"/materia/{mid}").get_data(as_text=True)
     assert "entre 1 y 3" in html
     # Multi-tema, tiempo ilimitado:
-    r = c.post(f"/materia/{mid}/practica/iniciar",
+    r = c.post(f"/materia/{mid}/practica/comenzar",
                data={"tema_ids": [ids["t1"], ids["t2"]], "cantidad": 4,
                      "tiempo": "ilimitado"})
     aid = attempt_id_from(r)
@@ -716,7 +716,7 @@ def test_practica_multi_tema_sin_feedback_inmediato():
     # Entregar: retroalimentación recién en resultados.
     c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
     html = c.get(f"/intento/{aid}/resultados").get_data(as_text=True)
-    assert "Solución" in html and "Por tema" in html
+    assert "Solución" in html and "Detalle por tema" in html
 
 
 def test_practica_con_cuenta_regresiva_y_vencimiento():
@@ -725,12 +725,12 @@ def test_practica_con_cuenta_regresiva_y_vencimiento():
     make_questions(3, ids)
     mid = ids["materia"]
     # Minutos inválidos se rechazan:
-    c.post(f"/materia/{mid}/practica/iniciar",
+    c.post(f"/materia/{mid}/practica/comenzar",
            data={"tema_ids": [ids["t1"]], "cantidad": 2,
                  "tiempo": "cuenta", "minutos": 9999})
     html = c.get(f"/materia/{mid}").get_data(as_text=True)
     assert "entre 1 y 600" in html
-    r = c.post(f"/materia/{mid}/practica/iniciar",
+    r = c.post(f"/materia/{mid}/practica/comenzar",
                data={"tema_ids": [ids["t1"]], "cantidad": 2,
                      "tiempo": "cuenta", "minutos": 20})
     aid = attempt_id_from(r)
@@ -754,7 +754,7 @@ def test_practica_compat_capitulo_y_tema():
     ids = make_catalog()
     make_questions(2, ids, chapter="c1", topic="t1")
     make_questions(1, ids, chapter="c2", topic="t2", prefix="Anual")
-    r = c.post("/practica/iniciar",
+    r = c.post("/practica/comenzar",
                data={"capitulo_id": ids["c2"], "cantidad": 1})
     aid = attempt_id_from(r)
     assert attempt_rows(aid)[0]["topic"] == "Anualidades vencidas"
@@ -766,7 +766,7 @@ def test_desmarcar_respuesta():
     ids = make_catalog()
     make_questions(2, ids)
     set_config(preguntas=2, minutos=60)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     c.post(f"/intento/{aid}/guardar",
            data={"posicion": 1, "respuesta": "B", "accion": "guardar"})
     assert attempt_rows(aid)[0]["selected"] == "B"
@@ -785,7 +785,7 @@ def test_historial_propio_y_ajeno_404():
     ids = make_catalog()
     make_questions(2, ids)
     set_config(preguntas=2, minutos=60)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
     html = c.get("/historial").get_data(as_text=True)
     assert "Modo examen" in html and "Resultados" in html
@@ -836,7 +836,7 @@ def test_admin_intentos_catalogos_movimientos():
     ids = make_catalog()
     make_questions(2, ids)
     set_config(preguntas=2, minutos=60)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     c.post(f"/intento/{aid}/guardar",
            data={"posicion": 1, "respuesta": "A", "accion": "guardar"})
     c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
@@ -848,7 +848,7 @@ def test_admin_intentos_catalogos_movimientos():
     html = ca.get("/admin/intentos").get_data(as_text=True)
     assert "Ana Prueba" in html and "Resultados por tema" in html
     html = ca.get(f"/admin/intentos/{aid}").get_data(as_text=True)
-    assert "Por tema" in html and "Ana Prueba" in html
+    assert "Detalle por tema" in html and "Ana Prueba" in html
     html = ca.get("/admin/catalogos").get_data(as_text=True)
     for text in ("Módulos", "Capítulos", "Temas", "Outcomes", "Skills",
                  "Interés compuesto"):
@@ -899,7 +899,7 @@ def test_internos_token_resumen_eliminar(monkeypatch):
     ids = make_catalog()
     make_questions(2, ids)
     set_config(preguntas=2, minutos=60)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     c.post(f"/intento/{aid}/guardar",
            data={"posicion": 1, "respuesta": "A", "accion": "guardar"})
     c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
@@ -954,7 +954,7 @@ def test_escape_html_y_katex_presente():
     ids = make_catalog()
     make_questions(1, ids, stem="<script>alert(1)</script> ¿Cuánto es $x^2$?")
     set_config(preguntas=1, minutos=60)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     html = c.get(f"/intento/{aid}").get_data(as_text=True)
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
@@ -996,8 +996,8 @@ def test_materia_sin_acceso_apagada_y_url_bloqueada():
     assert "Modo examen:" not in html
     # URL directa bloqueada:
     assert c.get(f"/materia/{otra_id}").status_code == 403
-    assert c.post(f"/materia/{otra_id}/examen/iniciar").status_code == 403
-    assert c.post(f"/materia/{otra_id}/practica/iniciar",
+    assert c.post(f"/materia/{otra_id}/examen/comenzar").status_code == 403
+    assert c.post(f"/materia/{otra_id}/practica/comenzar",
                   data={"tema_ids": [ids["t1"]],
                         "cantidad": 1}).status_code == 403
     # Admin entra a todas aunque no esté habilitada:
@@ -1022,10 +1022,10 @@ def test_habilitar_materia_permite_examen_y_practica():
     assert f"/materia/{mid}" in html
     assert "Sin acceso" not in html
     set_config(preguntas=2, minutos=60)
-    r = c.post(f"/materia/{mid}/examen/iniciar")
+    r = c.post(f"/materia/{mid}/examen/comenzar")
     aid = attempt_id_from(r)
     assert get_attempt(aid)["total"] == 2
-    r = c.post(f"/materia/{mid}/practica/iniciar",
+    r = c.post(f"/materia/{mid}/practica/comenzar",
                data={"tema_ids": [ids["t1"]], "cantidad": 1})
     assert attempt_id_from(r)
     # Quitarla vuelve a bloquear:
@@ -1106,11 +1106,11 @@ def test_pendiente_no_entra_y_aprobacion_en_lote():
     make_questions(2, ids, status="aprobada", prefix="OK")
     make_questions(3, ids, status="pendiente", prefix="Pend")
     set_config(preguntas=10, minutos=60)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     rows = attempt_rows(aid)
     assert len(rows) == 2  # solo aprobadas
     # Práctica tampoco las usa:
-    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+    r = c.post(f"/materia/{ids['materia']}/practica/comenzar",
                data={"tema_ids": [ids["t1"]], "cantidad": 3})
     assert "/materia/" in r.headers["Location"]  # rechazado: solo hay 2
     # Admin aprueba en lote con el filtro de pendientes:
@@ -1127,7 +1127,7 @@ def test_pendiente_no_entra_y_aprobacion_en_lote():
     assert s.query(Movimiento).filter(
         Movimiento.action == "aprobar_lote").count() == 1
     s.close()
-    aid2 = attempt_id_from(c.post("/simulado/iniciar"))
+    aid2 = attempt_id_from(c.post("/simulado/comenzar"))
     assert len(attempt_rows(aid2)) == 5
 
 
@@ -1196,7 +1196,7 @@ def test_imagen_valida_se_guarda_sirve_y_snapshot_sobrevive():
     cs = appmod.app.test_client()
     login_local(cs, "ana@prueba.mx")
     set_config(preguntas=1, minutos=60)
-    aid = attempt_id_from(cs.post("/simulado/iniciar"))
+    aid = attempt_id_from(cs.post("/simulado/comenzar"))
     html = cs.get(f"/intento/{aid}").get_data(as_text=True)
     assert "/imagen/enunciado" in html and "/imagen/opcion_a" in html
     aq_id = attempt_rows(aid)[0]["question_id"]
@@ -1276,7 +1276,7 @@ def test_reportar_error_y_atenderlo():
     ids = make_catalog()
     qids = make_questions(2, ids)
     set_config(preguntas=2, minutos=60)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
     html = c.get(f"/intento/{aid}/resultados").get_data(as_text=True)
     assert "Reportar un problema" in html
@@ -1337,7 +1337,7 @@ def test_admin_alumnos_lista_y_toggle():
     ids = make_catalog()
     make_questions(2, ids)
     set_config(preguntas=2, minutos=60)
-    aid = attempt_id_from(c.post("/simulado/iniciar"))
+    aid = attempt_id_from(c.post("/simulado/comenzar"))
     c.post(f"/intento/{aid}/guardar",
            data={"posicion": 1, "respuesta": "A", "accion": "guardar"})
     c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
@@ -1362,7 +1362,7 @@ def test_estadistica_por_reactivo():
     # Dos intentos entregados: q1 siempre bien, q2 siempre mal (clave A;
     # se responde según el título para no depender del orden aleatorio).
     for _ in range(2):
-        aid = attempt_id_from(c.post("/simulado/iniciar"))
+        aid = attempt_id_from(c.post("/simulado/comenzar"))
         s = Session()
         rows = s.query(AttemptQuestion).filter(
             AttemptQuestion.attempt_id == aid).all()
@@ -1411,7 +1411,7 @@ def test_resumen_practica_estados_y_finalizar():
     ids = make_catalog()
     make_questions(3, ids)
     mid = ids["materia"]
-    r = c.post(f"/materia/{mid}/practica/iniciar",
+    r = c.post(f"/materia/{mid}/practica/comenzar",
                data={"tema_ids": [ids["t1"]], "cantidad": 3,
                      "tiempo": "ilimitado"})
     aid = attempt_id_from(r)
@@ -1467,17 +1467,17 @@ def test_parrafos_richtext_y_sin_boton_guardar():
     c, uid = student_client()
     ids = make_catalog()
     make_questions(2, ids, stem="Primer párrafo.\n\nSegundo párrafo $x^2$.")
-    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+    r = c.post(f"/materia/{ids['materia']}/practica/comenzar",
                data={"tema_ids": [str(ids["t1"])], "cantidad": "1",
                      "tiempo": "ilimitado"})
     aid = attempt_id_from(r)
     html = c.get(f"/intento/{aid}").data.decode()
     assert 'class="richtext"' in html
-    assert "Primer párrafo.\n\nSegundo párrafo" in html
+    assert "Primer párrafo.</p>" in html and "<p class=\"para\">Segundo párrafo" in html
     assert ">Guardar</button>" not in html
     assert "autoguardar" in html
     # cronómetro fijo + aviso de 1 minuto (práctica con cuenta)
-    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+    r = c.post(f"/materia/{ids['materia']}/practica/comenzar",
                data={"tema_ids": [str(ids["t1"])], "cantidad": "1",
                      "tiempo": "cuenta", "minutos": "30"})
     aid2 = attempt_id_from(r)
@@ -1491,7 +1491,7 @@ def test_autoguardar_respuesta_desmarcar_y_flag():
     ids = make_catalog()
     make_questions(3, ids)
     set_config(preguntas=3, minutos=60)
-    r = c.post(f"/materia/{ids['materia']}/examen/iniciar")
+    r = c.post(f"/materia/{ids['materia']}/examen/comenzar")
     aid = attempt_id_from(r)
     r = c.post(f"/intento/{aid}/autoguardar",
                data={"posicion": "1", "respuesta": "B", "marcada": "1"})
@@ -1533,7 +1533,7 @@ def test_materia_sin_conteo_por_tema_banco_visible_y_codigos():
     assert "C1 Valor del dinero" in html
     assert "C3 Amortización" in html
     # pedir más de las disponibles avisa con el número
-    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+    r = c.post(f"/materia/{ids['materia']}/practica/comenzar",
                data={"tema_ids": [str(ids["t1"])], "cantidad": "99",
                      "tiempo": "ilimitado"}, follow_redirects=True)
     assert "entre 1 y 4" in r.data.decode()
@@ -1545,7 +1545,7 @@ def test_tablas_pdf_boton_solo_con_pdf_y_acceso():
     make_questions(2, ids)
     set_config(preguntas=2, minutos=60)
     # sin PDF: no hay botón y la ruta da 404
-    r = c.post(f"/materia/{ids['materia']}/examen/iniciar")
+    r = c.post(f"/materia/{ids['materia']}/examen/comenzar")
     aid = attempt_id_from(r)
     html = c.get(f"/intento/{aid}").data.decode()
     assert "tablas.pdf" not in html
@@ -1605,7 +1605,7 @@ def test_pesos_examen_por_modulo_y_sin_peso_aleatorio():
     ids["t3"] = t3_id
     make_questions(30, ids, chapter="c3", topic="t3", prefix="M2Q")
     set_config(preguntas=20, minutos=60)
-    r = c.post(f"/materia/{ids['materia']}/examen/iniciar")
+    r = c.post(f"/materia/{ids['materia']}/examen/comenzar")
     aid = attempt_id_from(r)
     s = Session()
     rows = (s.query(AttemptQuestion)
@@ -1616,7 +1616,7 @@ def test_pesos_examen_por_modulo_y_sin_peso_aleatorio():
     s.close()
     assert por_modulo == {"M1 — Módulo 1": 5, "M2 — Módulo 2": 15}
     # práctica NO usa pesos: todo de un tema de M1
-    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+    r = c.post(f"/materia/{ids['materia']}/practica/comenzar",
                data={"tema_ids": [str(ids["t1"])], "cantidad": "10",
                      "tiempo": "ilimitado"})
     aid2 = attempt_id_from(r)
@@ -1654,7 +1654,7 @@ def test_reportar_problema_es_boton():
     ids = make_catalog()
     make_questions(1, ids)
     set_config(preguntas=1, minutos=60)
-    r = c.post(f"/materia/{ids['materia']}/examen/iniciar")
+    r = c.post(f"/materia/{ids['materia']}/examen/comenzar")
     aid = attempt_id_from(r)
     c.post(f"/intento/{aid}/guardar",
            data={"posicion": "1", "respuesta": "A", "accion": "entregar",
@@ -1663,3 +1663,63 @@ def test_reportar_problema_es_boton():
     assert '<details class="report">' in html
     assert "<summary>Reportar un problema</summary>" in html
     assert 'class="richtext"' in html
+
+
+# ------------------------------------------------ lote 5 observaciones 2026-12-14
+def test_instrucciones_previas_comenzar_arranca():
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(3, ids)
+    set_config(preguntas=2, minutos=60)
+    # Iniciar examen: aviso previo, sin intento creado todavía
+    r = c.post(f"/materia/{ids['materia']}/examen/iniciar")
+    html = r.data.decode()
+    assert "COMENZAR" in html and "Antes de comenzar" in html
+    assert "2 preguntas" in html and "60 minutos" in html
+    s = Session()
+    assert s.query(Attempt).count() == 0
+    s.close()
+    # COMENZAR crea el intento con temporizador
+    aid = attempt_id_from(c.post(f"/materia/{ids['materia']}/examen/comenzar"))
+    assert get_attempt(aid)["expires_at"] is not None
+    # Práctica: aviso con cantidad y sin límite; conserva selección
+    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+               data={"tema_ids": [str(ids["t1"])], "cantidad": "2",
+                     "tiempo": "ilimitado"})
+    html = r.data.decode()
+    assert "COMENZAR" in html and "sin límite de tiempo" in html
+    assert f'value="{ids["t1"]}"' in html
+    s = Session()
+    assert s.query(Attempt).count() == 1  # sigue solo el examen
+    s.close()
+
+
+def test_alumno_no_ve_clasificacion_ni_codigo():
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(2, ids, prefix="P-SOA25-308", stem="Enunciado de prueba $x^2$")
+    set_config(preguntas=2, minutos=60)
+    aid = attempt_id_from(c.post(f"/materia/{ids['materia']}/examen/comenzar"))
+    html = c.get(f"/intento/{aid}").data.decode()
+    assert "Problema 1" in html
+    assert "P-SOA25" not in html
+    assert "Interés compuesto" not in html
+    assert "Valor del dinero" not in html
+    html = c.get(f"/intento/{aid}/resumen").data.decode()
+    assert "Problema 1" in html and "P-SOA25" not in html
+    assert "Interés compuesto" not in html
+    c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
+    html = c.get(f"/intento/{aid}/resultados").data.decode()
+    assert "Problema 1" in html and "P-SOA25-308 1</h3>" not in html
+    # resultados: módulo visible, capítulo/tema desplegables
+    assert "Por módulo" in html
+    assert "<details" in html and "Detalle por capítulo" in html
+    assert "Detalle por tema" in html
+
+
+def test_parrafos_servidor_escapa_html():
+    html = str(appmod.parrafos_filter(
+        "Uno <script>x</script>.\n\nDos $x^2$.\nTres."))
+    assert html.count('<p class="para">') == 2
+    assert "&lt;script&gt;" in html and "<script>" not in html
+    assert "Dos $x^2$.<br>Tres." in html

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ attempt.kind_label }}</h1>
-<p class="muted">{{ attempt.filter_label }} · Inicio: {{ attempt.started_at|fecha_hora }} (hora de México)
+<p class="muted">{{ attempt.snap_materia }} · Inicio: {{ attempt.started_at|fecha_hora }} (hora de México)
 {% if attempt.expires_at %} · Vence: {{ attempt.expires_at|fecha_hora }}{% endif %}</p>
 
 {% if expires_ms or tiene_tablas %}
@@ -31,16 +31,16 @@
 </div>
 
 <div class="card">
-<p class="muted" style="margin-top:0">Pregunta {{ pos }} de {{ total }} · {{ current.snap_module }} · {{ current.snap_chapter }} · {{ current.snap_topic }}</p>
-<h2 style="border:0">{{ current.snap_title }}</h2>
-<div class="richtext">{{ current.snap_stem }}</div>
+<p class="muted" style="margin-top:0">Pregunta {{ pos }} de {{ total }}</p>
+<h2 style="border:0">Problema {{ pos }}</h2>
+<div class="richtext">{{ current.snap_stem|parrafos }}</div>
 {% if 'enunciado' in current_images %}<img class="qimg" src="/intento-pregunta/{{ current.id }}/imagen/enunciado" alt="Imagen del enunciado">{% endif %}
 
 {% for letter, text in current.options() %}
 <label class="option">
 <input type="radio" name="respuesta" value="{{ letter }}"
   {% if current.selected_answer == letter %}checked{% endif %}>
-<strong>{{ letter }}.</strong> <span class="richtext">{{ text }}</span>
+<strong>{{ letter }}.</strong> <span class="richtext">{{ text|parrafos }}</span>
 {% set slot = 'opcion_' + letter|lower %}
 {% if slot in current_images %}<img class="qimg" src="/intento-pregunta/{{ current.id }}/imagen/{{ slot }}" alt="Imagen de la opción {{ letter }}">{% endif %}
 </label>

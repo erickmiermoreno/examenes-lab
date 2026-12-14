@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/materia/{{ materia.id }}">← {{ materia.nombre }}</a></p>
+<h1>{% if kind == 'simulado' %}Modo examen{% else %}Modo práctica{% endif %} · {{ materia.nombre }}</h1>
+<div class="card">
+<p><strong>Antes de comenzar, ten todo listo.</strong> El tiempo empieza cuando des clic en COMENZAR.</p>
+<ul>
+<li>Son <strong>{{ cantidad }} preguntas</strong>{% if minutos %} en <strong>{{ minutos }} minutos</strong>{% else %}, sin límite de tiempo{% endif %}.</li>
+{% if minutos %}<li>El cronómetro estará siempre visible; al acabarse el tiempo, se entrega solo.</li>{% endif %}
+<li>Responde, cambia o desmarca tu respuesta cuando quieras: se guarda automáticamente.</li>
+<li>Puedes marcar preguntas para revisarlas después y ver tu avance en el resumen.</li>
+{% if tiene_tablas %}<li>Tendrás disponibles las <strong>tablas e información del examen</strong> en un botón en cada pregunta.</li>{% endif %}
+<li>La retroalimentación y las soluciones llegan al final, en resultados.</li>
+</ul>
+<form method="post" action="{{ comenzar_url }}">
+{% for name, value in form_data %}<input type="hidden" name="{{ name }}" value="{{ value }}">
+{% endfor %}
+<button type="submit" style="font-size:1.1em;padding:14px 28px">COMENZAR</button>
+</form>
+</div>
+{% endblock %}

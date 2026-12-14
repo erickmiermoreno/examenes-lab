@@ -8,7 +8,7 @@
 <div class="card">
 <table><tr><th>Tipo</th><th>Detalle</th><th>Inicio</th><th>Vence</th><th></th></tr>
 {% for a in en_curso %}
-<tr><td>{{ a.kind_label }}</td><td>{{ a.filter_label }} · {{ a.total_questions }} pregunta(s)</td>
+<tr><td>{{ a.kind_label }}</td><td>{{ a.snap_materia }} · {{ a.total_questions }} pregunta(s)</td>
 <td>{{ a.started_at|fecha_hora }}</td><td>{{ a.expires_at|fecha_hora if a.expires_at else '—' }}</td>
 <td><a href="/intento/{{ a.id }}">Retomar</a></td></tr>
 {% endfor %}</table>
@@ -39,7 +39,7 @@
 {% if recientes %}
 <table><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th>Estado</th><th>Resultado</th><th></th></tr>
 {% for a in recientes %}
-<tr><td>{{ a.started_at|fecha_hora }}</td><td>{{ a.kind_label }}</td><td>{{ a.filter_label }}</td>
+<tr><td>{{ a.started_at|fecha_hora }}</td><td>{{ a.kind_label }}</td><td>{{ a.snap_materia }}</td>
 <td>{% if a.status == 'entregado' %}<span class="badge ok">Entregado</span>{% else %}<span class="badge">En curso</span>{% endif %}</td>
 <td>{% if a.status == 'entregado' %}{{ a.correct_count }}/{{ a.total_questions }} · {{ a.score_percent }}%{% else %}—{% endif %}</td>
 <td>{% if a.status == 'entregado' %}<a href="/intento/{{ a.id }}/resultados">Resultados</a>{% else %}<a href="/intento/{{ a.id }}">Retomar</a>{% endif %}</td></tr>
