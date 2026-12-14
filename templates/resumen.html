@@ -4,13 +4,14 @@
 <p class="muted">{{ attempt.snap_materia }} · Inicio: {{ attempt.started_at|fecha_hora }} (hora de México)
 {% if attempt.expires_at %} · Vence: {{ attempt.expires_at|fecha_hora }}{% endif %}</p>
 
-{% if expires_ms or tiene_tablas %}
+{% if expires_ms %}
 <div class="timer-bar">
 {% if expires_ms %}<span>Tiempo restante <span class="timer-warn" id="timer-warn" hidden>· El tiempo se terminará pronto</span></span>
 <span class="timer" id="timer" data-expires-ms="{{ expires_ms }}">--:--</span>{% endif %}
-{% if tiene_tablas %}<a class="btn" style="margin-top:0" href="/materia/{{ attempt.materia_id }}/tablas.pdf" target="_blank" rel="noopener">Tablas e información del examen</a>{% endif %}
 </div>
 {% endif %}
+
+{% include "_tablas_visor.html" %}
 
 <div class="card">
 <p style="margin-top:0"><strong>{{ total - blanks }}</strong> contestada(s) · <strong>{{ blanks }}</strong> en blanco · <strong>{{ flagged }}</strong> marcada(s) para revisar.</p>
