@@ -4,10 +4,11 @@
 <p class="muted">{{ attempt.filter_label }} · Inicio: {{ attempt.started_at|fecha_hora }} (hora de México)
 {% if attempt.expires_at %} · Vence: {{ attempt.expires_at|fecha_hora }}{% endif %}</p>
 
-{% if expires_ms %}
-<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-<span>Tiempo restante</span>
-<span class="timer" id="timer" data-expires-ms="{{ expires_ms }}">--:--</span>
+{% if expires_ms or tiene_tablas %}
+<div class="timer-bar">
+{% if expires_ms %}<span>Tiempo restante <span class="timer-warn" id="timer-warn" hidden>· El tiempo se terminará pronto</span></span>
+<span class="timer" id="timer" data-expires-ms="{{ expires_ms }}">--:--</span>{% endif %}
+{% if tiene_tablas %}<a class="btn" style="margin-top:0" href="/materia/{{ attempt.materia_id }}/tablas.pdf" target="_blank" rel="noopener">Tablas e información del examen</a>{% endif %}
 </div>
 {% endif %}
 
@@ -51,6 +52,8 @@
     var h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
     timer.textContent = (h > 0 ? h + ':' + pad(m) : pad(m)) + ':' + pad(s);
     if (left <= 300) timer.classList.add('low');
+    var warn = document.getElementById('timer-warn');
+    if (warn) warn.hidden = left > 60;
     if (left <= 0) window.location.reload();
   }
   tick();

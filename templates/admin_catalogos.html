@@ -12,6 +12,7 @@
 {% for m in materias %}<option value="{{ m.id }}">{{ m.nombre }}</option>{% endfor %}</select></label>
 <label>Código del módulo<input name="code" required placeholder="M1"></label>
 <label>Título del módulo<input name="title" required></label>
+<label>Peso en modo examen % (opcional)<input name="peso_examen" type="number" step="0.1" min="0" max="100" placeholder="p. ej. 26.5"></label>
 </div>
 <button>Crear módulo</button>
 </form>
@@ -35,8 +36,12 @@
 </div>
 
 <h2>Módulos</h2>
-<div class="card"><table><tr><th>Materia</th><th>Código</th><th>Título</th><th>Preguntas</th><th>Aprobadas</th></tr>
-{% for r in module_rows %}<tr><td>{{ r.row.materia.nombre }}</td><td>{{ r.row.code }}</td><td>{{ r.row.title }}</td><td>{{ r.total }}</td><td>{{ r.aprobadas }}</td></tr>{% endfor %}
+<div class="card"><table><tr><th>Materia</th><th>Código</th><th>Título</th><th>Peso examen %</th><th>Preguntas</th><th>Aprobadas</th></tr>
+{% for r in module_rows %}<tr><td>{{ r.row.materia.nombre }}</td><td>{{ r.row.code }}</td><td>{{ r.row.title }}</td>
+<td><form method="post" action="/admin/catalogos/modulos/{{ r.row.id }}/peso" class="inline">
+<input name="peso_examen" type="number" step="0.1" min="0" max="100" value="{{ r.row.peso_examen if r.row.peso_examen is not none else '' }}" placeholder="sin peso" style="width:90px;display:inline-block">
+<button class="secondary">Guardar</button></form></td>
+<td>{{ r.total }}</td><td>{{ r.aprobadas }}</td></tr>{% endfor %}
 </table></div>
 
 <h2>Capítulos</h2>

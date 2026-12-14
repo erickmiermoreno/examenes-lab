@@ -12,18 +12,18 @@
 
 <div class="card">
 <h2 style="border:0;margin-top:0">Vista previa (como la ve el alumno)</h2>
-<div>{{ question.stem }}</div>
+<div class="richtext">{{ question.stem }}</div>
 {% if 'enunciado' in question.image_slots() %}<img class="qimg" src="/pregunta/{{ question.id }}/imagen/enunciado" alt="Imagen del enunciado">{% endif %}
 {% for letter, text in question.options() %}
 <p class="option {% if letter == question.answer_key %}correct{% endif %}">
-<strong>{{ letter }}.</strong> {{ text }}
+<strong>{{ letter }}.</strong> <span class="richtext">{{ text }}</span>
 {% if letter == question.answer_key %} <span class="badge ok">clave</span>{% endif %}
 {% set slot = 'opcion_' + letter|lower %}
 {% if slot in question.image_slots() %}<img class="qimg" src="/pregunta/{{ question.id }}/imagen/{{ slot }}" alt="Imagen de la opción {{ letter }}">{% endif %}
 </p>
 {% endfor %}
 <h3>Solución</h3>
-<div>{{ question.solution }}</div>
+<div class="richtext">{{ question.solution }}</div>
 {% if 'solucion' in question.image_slots() %}<img class="qimg" src="/pregunta/{{ question.id }}/imagen/solucion" alt="Imagen de la solución">{% endif %}
 </div>
 

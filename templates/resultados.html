@@ -34,11 +34,11 @@
 <p class="muted" style="margin-top:0">{{ r.position }}. {{ r.snap_module }} · {{ r.snap_chapter }} · {{ r.snap_topic }}
 {% if r.flagged %} · ⚑ marcada{% endif %}</p>
 <h3 style="margin:4px 0">{{ r.snap_title }}</h3>
-<div>{{ r.snap_stem }}</div>
+<div class="richtext">{{ r.snap_stem }}</div>
 {% if 'enunciado' in imgs %}<img class="qimg" src="/intento-pregunta/{{ r.id }}/imagen/enunciado" alt="Imagen del enunciado">{% endif %}
 {% for letter, text in r.options() %}
 <p class="option {% if letter == r.snap_answer_key %}correct{% elif letter == r.selected_answer %}incorrect{% endif %}">
-<strong>{{ letter }}.</strong> {{ text }}
+<strong>{{ letter }}.</strong> <span class="richtext">{{ text }}</span>
 {% if letter == r.snap_answer_key %} <span class="badge ok">clave</span>{% endif %}
 {% if letter == r.selected_answer %} <span class="badge">tu respuesta</span>{% endif %}
 {% set slot = 'opcion_' + letter|lower %}
@@ -49,11 +49,11 @@
 · Clave: <strong>{{ r.snap_answer_key }}</strong> ·
 {% if r.is_correct %}<span class="badge ok">Correcta</span>{% else %}<span class="badge bad">Incorrecta</span>{% endif %}</p>
 <h4>Solución</h4>
-<div>{{ r.snap_solution }}</div>
+<div class="richtext">{{ r.snap_solution }}</div>
 {% if 'solucion' in imgs %}<img class="qimg" src="/intento-pregunta/{{ r.id }}/imagen/solucion" alt="Imagen de la solución">{% endif %}
 {% if not is_admin_view %}
-<details>
-<summary>Reportar un error en esta pregunta</summary>
+<details class="report">
+<summary>Reportar un problema</summary>
 <form method="post" action="/intento/{{ attempt.id }}/pregunta/{{ r.id }}/reportar">
 <label>Comentario (opcional)<textarea name="comentario" rows="2" placeholder="¿Qué está mal? (enunciado, opciones, clave, solución…)"></textarea></label>
 <button class="secondary">Enviar reporte</button>

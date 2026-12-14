@@ -571,7 +571,7 @@ def test_intento_completo_resultados_por_tema():
     # Resumen en la pantalla del intento:
     r = c.get(f"/intento/{aid}?q=1")
     html = r.get_data(as_text=True)
-    assert "9 contestada(s)" in html and "1 marcada(s)" in html
+    assert ">9</span> contestada(s)" in html and ">1</span> marcada(s)" in html
     assert "Tiempo restante" in html
     # Entregar con blanco/marcada pide confirmación (servidor):
     current_first = attempt_rows(aid)[0]
@@ -776,7 +776,7 @@ def test_desmarcar_respuesta():
     assert "q=2" in r.headers["Location"]
     assert attempt_rows(aid)[0]["selected"] is None
     html = c.get(f"/intento/{aid}?q=1").get_data(as_text=True)
-    assert "2 en blanco" in html
+    assert ">2</span> en blanco" in html
 
 
 # ---------------------------------------------------------------- historial / ajenos
@@ -1279,7 +1279,7 @@ def test_reportar_error_y_atenderlo():
     aid = attempt_id_from(c.post("/simulado/iniciar"))
     c.post(f"/intento/{aid}/entregar", data={"confirm": "1"})
     html = c.get(f"/intento/{aid}/resultados").get_data(as_text=True)
-    assert "Reportar un error en esta pregunta" in html
+    assert "Reportar un problema" in html
     s = Session()
     aq = s.query(AttemptQuestion).filter(
         AttemptQuestion.attempt_id == aid).first()
@@ -1460,3 +1460,206 @@ def test_origen_soa_amat_filtro_y_marca():
     html = c.get("/admin/preguntas?origen=amat").get_data(as_text=True)
     assert "Propia 1" in html and "SOA 1" not in html
     assert "AMAT (propias)" in html  # opción del filtro
+
+
+# ------------------------------------------------ lote 8 observaciones 2026-12-14
+def test_parrafos_richtext_y_sin_boton_guardar():
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(2, ids, stem="Primer párrafo.\n\nSegundo párrafo $x^2$.")
+    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+               data={"tema_ids": [str(ids["t1"])], "cantidad": "1",
+                     "tiempo": "ilimitado"})
+    aid = attempt_id_from(r)
+    html = c.get(f"/intento/{aid}").data.decode()
+    assert 'class="richtext"' in html
+    assert "Primer párrafo.\n\nSegundo párrafo" in html
+    assert ">Guardar</button>" not in html
+    assert "autoguardar" in html
+    # cronómetro fijo + aviso de 1 minuto (práctica con cuenta)
+    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+               data={"tema_ids": [str(ids["t1"])], "cantidad": "1",
+                     "tiempo": "cuenta", "minutos": "30"})
+    aid2 = attempt_id_from(r)
+    html2 = c.get(f"/intento/{aid2}").data.decode()
+    assert "timer-bar" in html2
+    assert "El tiempo se terminará pronto" in html2
+
+
+def test_autoguardar_respuesta_desmarcar_y_flag():
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(3, ids)
+    set_config(preguntas=3, minutos=60)
+    r = c.post(f"/materia/{ids['materia']}/examen/iniciar")
+    aid = attempt_id_from(r)
+    r = c.post(f"/intento/{aid}/autoguardar",
+               data={"posicion": "1", "respuesta": "B", "marcada": "1"})
+    assert r.status_code == 200
+    data = r.get_json()
+    assert data["ok"] and data["blanks"] == 2 and data["flagged"] == 1
+    rows = attempt_rows(aid)
+    assert rows[0]["selected"] == "B" and rows[0]["flagged"]
+    # desmarcar
+    r = c.post(f"/intento/{aid}/autoguardar",
+               data={"posicion": "1", "respuesta": "", "marcada": ""})
+    assert r.get_json()["blanks"] == 3
+    rows = attempt_rows(aid)
+    assert rows[0]["selected"] is None and not rows[0]["flagged"]
+    # resumen refleja el autoguardado
+    c.post(f"/intento/{aid}/autoguardar",
+           data={"posicion": "2", "respuesta": "A", "marcada": ""})
+    html = c.get(f"/intento/{aid}/resumen").data.decode()
+    assert "Contestada: A" in html
+    # intento ajeno: 404
+    c2 = appmod.app.test_client()
+    make_user(email="otro@prueba.mx", name="Otro")
+    login_local(c2, "otro@prueba.mx")
+    r = c2.post(f"/intento/{aid}/autoguardar",
+                data={"posicion": "1", "respuesta": "A"})
+    assert r.status_code == 404
+
+
+def test_materia_sin_conteo_por_tema_banco_visible_y_codigos():
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(4, ids)
+    html = c.get(f"/materia/{ids['materia']}").data.decode()
+    assert "4 preguntas para practicar" in html
+    assert "aprobada(s)" not in html
+    assert "Banco aprobado disponible" not in html
+    # explicación M/C con nombres completos
+    assert "M1 — Módulo 1" in html
+    assert "C1 Valor del dinero" in html
+    assert "C3 Amortización" in html
+    # pedir más de las disponibles avisa con el número
+    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+               data={"tema_ids": [str(ids["t1"])], "cantidad": "99",
+                     "tiempo": "ilimitado"}, follow_redirects=True)
+    assert "entre 1 y 4" in r.data.decode()
+
+
+def test_tablas_pdf_boton_solo_con_pdf_y_acceso():
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(2, ids)
+    set_config(preguntas=2, minutos=60)
+    # sin PDF: no hay botón y la ruta da 404
+    r = c.post(f"/materia/{ids['materia']}/examen/iniciar")
+    aid = attempt_id_from(r)
+    html = c.get(f"/intento/{aid}").data.decode()
+    assert "tablas.pdf" not in html
+    assert c.get(f"/materia/{ids['materia']}/tablas.pdf").status_code == 404
+    # admin sube el PDF en Editar materia
+    admin_id = make_user(email="admin@prueba.mx", name="Admin",
+                         is_admin=True)
+    ca = appmod.app.test_client()
+    login_local(ca, "admin@prueba.mx")
+    r = ca.post(f"/admin/materias/{ids['materia']}/editar",
+                data={"nombre": "Exam FM (SOA)", "descripcion": "x",
+                      "exam_preguntas": "2", "exam_minutos": "60",
+                      "sort": "1", "activa": "1",
+                      "tablas_pdf": (io.BytesIO(b"%PDF-1.6 tablas"),
+                                     "tablas.pdf")},
+                content_type="multipart/form-data")
+    assert r.status_code == 302
+    # alumno con acceso: botón en el intento y PDF servido
+    html = c.get(f"/intento/{aid}").data.decode()
+    assert "Tablas e información del examen" in html
+    assert f"/materia/{ids['materia']}/tablas.pdf" in html
+    r = c.get(f"/materia/{ids['materia']}/tablas.pdf")
+    assert r.status_code == 200
+    assert r.mimetype == "application/pdf"
+    assert r.data.startswith(b"%PDF")
+    # alumno sin materia habilitada: 403
+    make_user(email="sin@prueba.mx", name="Sin Acceso")
+    c2 = appmod.app.test_client()
+    login_local(c2, "sin@prueba.mx")
+    assert c2.get(
+        f"/materia/{ids['materia']}/tablas.pdf").status_code == 403
+    # archivo que no es PDF se rechaza
+    r = ca.post(f"/admin/materias/{ids['materia']}/editar",
+                data={"nombre": "Exam FM (SOA)", "descripcion": "x",
+                      "exam_preguntas": "2", "exam_minutos": "60",
+                      "sort": "1", "activa": "1",
+                      "tablas_pdf": (io.BytesIO(b"no pdf"), "x.pdf")},
+                content_type="multipart/form-data",
+                follow_redirects=True)
+    assert "debe ser un PDF" in r.data.decode()
+
+
+def test_pesos_examen_por_modulo_y_sin_peso_aleatorio():
+    c, uid = student_client()
+    ids = make_catalog()
+    # 30 en M1/C1 y 30 en M2/C3, pesos 25/75 -> examen de 20: 5 y 15
+    make_questions(30, ids, chapter="c1", topic="t1", prefix="M1Q")
+    s = Session()
+    t3 = Topic(chapter_id=ids["c3"], name="Saldos")
+    s.add(t3)
+    s.flush()
+    t3_id = t3.id
+    s.get(Module, ids["m1"]).peso_examen = 25.0
+    s.get(Module, ids["m2"]).peso_examen = 75.0
+    s.commit()
+    s.close()
+    ids["t3"] = t3_id
+    make_questions(30, ids, chapter="c3", topic="t3", prefix="M2Q")
+    set_config(preguntas=20, minutos=60)
+    r = c.post(f"/materia/{ids['materia']}/examen/iniciar")
+    aid = attempt_id_from(r)
+    s = Session()
+    rows = (s.query(AttemptQuestion)
+            .filter(AttemptQuestion.attempt_id == aid).all())
+    por_modulo = {}
+    for row in rows:
+        por_modulo[row.snap_module] = por_modulo.get(row.snap_module, 0) + 1
+    s.close()
+    assert por_modulo == {"M1 — Módulo 1": 5, "M2 — Módulo 2": 15}
+    # práctica NO usa pesos: todo de un tema de M1
+    r = c.post(f"/materia/{ids['materia']}/practica/iniciar",
+               data={"tema_ids": [str(ids["t1"])], "cantidad": "10",
+                     "tiempo": "ilimitado"})
+    aid2 = attempt_id_from(r)
+    s = Session()
+    rows2 = (s.query(AttemptQuestion)
+             .filter(AttemptQuestion.attempt_id == aid2).all())
+    assert all(row.snap_module.startswith("M1") for row in rows2)
+    s.close()
+    # unidad: pesos P 26.5/47/26.5 con 30 preguntas -> 8/14/8
+    class Q:
+        def __init__(self, module_id, peso):
+            self.module_id = module_id
+            self.module = type("M", (), {"peso_examen": peso})()
+    pool = ([Q(1, 26.5)] * 100 + [Q(2, 47.0)] * 100
+            + [Q(3, 26.5)] * 100)
+    chosen = appmod.select_exam_questions(pool, 30)
+    conteo = {}
+    for q in chosen:
+        conteo[q.module_id] = conteo.get(q.module_id, 0) + 1
+    assert conteo == {1: 8, 2: 14, 3: 8}
+    # módulo con peso pero sin preguntas suficientes: redistribuye
+    pool = [Q(1, 50.0)] * 2 + [Q(2, 50.0)] * 100
+    chosen = appmod.select_exam_questions(pool, 20)
+    conteo = {}
+    for q in chosen:
+        conteo[q.module_id] = conteo.get(q.module_id, 0) + 1
+    assert conteo == {1: 2, 2: 18}
+    # sin pesos: aleatorio simple del tamaño pedido
+    pool = [Q(1, None)] * 10 + [Q(2, None)] * 10
+    assert len(appmod.select_exam_questions(pool, 7)) == 7
+
+
+def test_reportar_problema_es_boton():
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(1, ids)
+    set_config(preguntas=1, minutos=60)
+    r = c.post(f"/materia/{ids['materia']}/examen/iniciar")
+    aid = attempt_id_from(r)
+    c.post(f"/intento/{aid}/guardar",
+           data={"posicion": "1", "respuesta": "A", "accion": "entregar",
+                 "confirm": "1"})
+    html = c.get(f"/intento/{aid}/resultados").data.decode()
+    assert '<details class="report">' in html
+    assert "<summary>Reportar un problema</summary>" in html
+    assert 'class="richtext"' in html

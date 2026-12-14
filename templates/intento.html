@@ -4,10 +4,11 @@
 <p class="muted">{{ attempt.filter_label }} · Inicio: {{ attempt.started_at|fecha_hora }} (hora de México)
 {% if attempt.expires_at %} · Vence: {{ attempt.expires_at|fecha_hora }}{% endif %}</p>
 
-{% if expires_ms %}
-<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-<span>Tiempo restante</span>
-<span class="timer" id="timer" data-expires-ms="{{ expires_ms }}">--:--</span>
+{% if expires_ms or tiene_tablas %}
+<div class="timer-bar">
+{% if expires_ms %}<span>Tiempo restante <span class="timer-warn" id="timer-warn" hidden>· El tiempo se terminará pronto</span></span>
+<span class="timer" id="timer" data-expires-ms="{{ expires_ms }}">--:--</span>{% endif %}
+{% if tiene_tablas %}<a class="btn" style="margin-top:0" href="/materia/{{ attempt.materia_id }}/tablas.pdf" target="_blank" rel="noopener">Tablas e información del examen</a>{% endif %}
 </div>
 {% endif %}
 
@@ -17,11 +18,11 @@
 <input type="hidden" name="confirm" value="0" id="confirm-field">
 
 <div class="card">
-<p style="margin-top:0"><strong>Resumen:</strong> {{ total - blanks }} contestada(s) · {{ blanks }} en blanco · {{ flagged }} marcada(s).
+<p style="margin-top:0"><strong>Resumen:</strong> <span id="count-contestadas">{{ total - blanks }}</span> contestada(s) · <span id="count-blancos">{{ blanks }}</span> en blanco · <span id="count-marcadas">{{ flagged }}</span> marcada(s). <span class="autosave-note" id="autosave-note" hidden>Guardado ✓</span>
 <span class="muted">Toca un número para ir a esa pregunta (tu respuesta actual se guarda).</span></p>
 <div class="summary-grid">
 {% for r in rows %}
-<button type="submit" name="accion" value="ir_{{ r.position }}"
+<button type="submit" name="accion" value="ir_{{ r.position }}" data-pos="{{ r.position }}"
   class="{% if r.selected_answer %}answered{% endif %} {% if r.flagged %}flagged{% endif %} {% if r.position == pos %}current{% endif %}"
   title="Pregunta {{ r.position }}{% if r.selected_answer %}: contestada{% else %}: en blanco{% endif %}{% if r.flagged %}, marcada{% endif %}">{{ r.position }}{% if r.flagged %} ⚑{% endif %}</button>
 {% endfor %}
@@ -32,14 +33,14 @@
 <div class="card">
 <p class="muted" style="margin-top:0">Pregunta {{ pos }} de {{ total }} · {{ current.snap_module }} · {{ current.snap_chapter }} · {{ current.snap_topic }}</p>
 <h2 style="border:0">{{ current.snap_title }}</h2>
-<div>{{ current.snap_stem }}</div>
+<div class="richtext">{{ current.snap_stem }}</div>
 {% if 'enunciado' in current_images %}<img class="qimg" src="/intento-pregunta/{{ current.id }}/imagen/enunciado" alt="Imagen del enunciado">{% endif %}
 
 {% for letter, text in current.options() %}
 <label class="option">
 <input type="radio" name="respuesta" value="{{ letter }}"
   {% if current.selected_answer == letter %}checked{% endif %}>
-<strong>{{ letter }}.</strong> {{ text }}
+<strong>{{ letter }}.</strong> <span class="richtext">{{ text }}</span>
 {% set slot = 'opcion_' + letter|lower %}
 {% if slot in current_images %}<img class="qimg" src="/intento-pregunta/{{ current.id }}/imagen/{{ slot }}" alt="Imagen de la opción {{ letter }}">{% endif %}
 </label>
@@ -56,7 +57,6 @@ Marcar para revisar (flag)</label>
 
 <div class="nav-row">
 {% if pos > 1 %}<button type="submit" name="accion" value="anterior" class="secondary">← Anterior</button>{% endif %}
-<button type="submit" name="accion" value="guardar" class="secondary">Guardar</button>
 {% if pos < total %}<button type="submit" name="accion" value="siguiente" class="secondary">Siguiente →</button>{% endif %}
 <button type="submit" name="accion" value="resumen" class="secondary">{% if attempt.kind == 'simulado' %}Resumen del examen{% else %}Resumen de práctica{% endif %}</button>
 <button type="submit" name="accion" value="entregar" id="entregar-btn"
@@ -90,6 +90,55 @@ Marcar para revisar (flag)</label>
       }
     });
   }
+  // Autoguardado: al marcar/desmarcar respuesta o flag se guarda al
+  // instante, sin botón de guardar. Navegar/entregar también guarda
+  // por el formulario, como respaldo.
+  if (form) {
+    var note = document.getElementById('autosave-note');
+    function autoguardar() {
+      var data = new FormData(form);
+      fetch('/intento/{{ attempt.id }}/autoguardar', {
+        method: 'POST',
+        body: new URLSearchParams({
+          posicion: data.get('posicion'),
+          respuesta: data.get('respuesta') || '',
+          marcada: data.get('marcada') || ''
+        })
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        if (!j.ok) return;
+        var set = function (id, v) {
+          var el = document.getElementById(id);
+          if (el) el.textContent = v;
+        };
+        set('count-contestadas', j.contestadas);
+        set('count-blancos', j.blanks);
+        set('count-marcadas', j.flagged);
+        var btn = document.querySelector(
+          '.summary-grid button[data-pos="{{ pos }}"]');
+        if (btn) {
+          var marcada = !!form.querySelector(
+            'input[name="marcada"]:checked');
+          var resp = form.querySelector(
+            'input[name="respuesta"]:checked');
+          btn.classList.toggle('answered', !!(resp && resp.value));
+          btn.classList.toggle('flagged', marcada);
+        }
+        var entregar = document.getElementById('entregar-btn');
+        if (entregar) {
+          entregar.setAttribute('data-blanks', j.blanks);
+          entregar.setAttribute('data-flagged', j.flagged);
+        }
+        if (note) {
+          note.hidden = false;
+          setTimeout(function () { note.hidden = true; }, 2000);
+        }
+      }).catch(function () { /* el formulario sigue guardando */ });
+    }
+    form.querySelectorAll('input[name="respuesta"], ' +
+      'input[name="marcada"]').forEach(function (input) {
+      input.addEventListener('change', autoguardar);
+    });
+  }
   // Temporizador (examen o práctica con cuenta regresiva): auto-entrega
   // al llegar a cero guardando la respuesta actual; el servidor también
   // entrega solo si se consulta vencido.
@@ -103,6 +152,8 @@ Marcar para revisar (flag)</label>
       var h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
       timer.textContent = (h > 0 ? h + ':' + pad(m) : pad(m)) + ':' + pad(s);
       if (left <= 300) timer.classList.add('low');
+      var warn = document.getElementById('timer-warn');
+      if (warn) warn.hidden = left > 60;
       if (left <= 0 && !sent) {
         sent = true;
         document.getElementById('confirm-field').value = '1';

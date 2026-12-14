@@ -20,15 +20,28 @@ Reglas de negocio:
   El CSV no lleva imágenes.
 - Modo examen: selección aleatoria sin reemplazo (SystemRandom) de las
   aprobadas de la materia; preguntas/minutos de la materia. Si hay
-  menos aprobadas que las configuradas, usa las que haya y avisa.
+  menos aprobadas que las configuradas, usa las que haya y avisa. Si
+  los módulos traen peso (peso_examen, % SOA por módulo), la selección
+  respeta esos pesos: cupo por módulo por mayor resto sobre los pesos
+  normalizados, con tope de disponibilidad y redistribución del
+  faltante a módulos con cupo libre. Exam P usa los puntos medios del
+  syllabus SOA ene 2027 (M1 23-30% → 26.5, M2 44-50% → 47,
+  M3 23-30% → 26.5; suman 100). Sin pesos (FM/SRM por ahora) la
+  selección es aleatoria simple. Los pesos NO aplican en práctica.
+- Tablas del examen: cada materia puede tener un PDF (tablas de la
+  normal e información adicional) que el alumno abre desde cualquier
+  pregunta del intento, en pestaña nueva. El admin lo sube en Editar
+  materia; sin PDF no se muestra el botón.
 - Modo práctica: el alumno elige uno o varios temas, número de
   preguntas y tiempo ilimitado o cuenta regresiva. Misma mecánica que
   el examen y retroalimentación SOLO al final (resultados).
 - El intento es persistente en servidor con expires_at de servidor
   cuando hay temporizador: al consultar o actuar vencido se entrega
   automáticamente. Se puede responder, cambiar, desmarcar (dejar en
-  blanco) y marcar (flag); entregar con blancos o marcadas pide
-  confirmación.
+  blanco) y marcar (flag); cada cambio se autoguardada al instante
+  (POST /intento/<id>/autoguardar) y también al navegar/entregar.
+  Entregar con blancos o marcadas pide confirmación. El cronómetro
+  va fijo (sticky) y avisa cuando queda 1 minuto.
 - Cada intento guarda una foto (snapshot) de materia/título/enunciado/
   opciones/clave/solución/clasificación e imágenes, así los resultados
   sobreviven a que la pregunta se edite o se elimine del banco.
@@ -73,8 +86,8 @@ from random import SystemRandom
 from zoneinfo import ZoneInfo
 
 from flask import (
-    Flask, Response, abort, flash, redirect, render_template, request,
-    session, url_for,
+    Flask, Response, abort, flash, jsonify, redirect, render_template,
+    request, session, url_for,
 )
 from sqlalchemy import (
     Boolean, Column, DateTime, Float, ForeignKey, Integer, LargeBinary,
@@ -268,6 +281,10 @@ class Materia(Base):
                             nullable=False)
     exam_minutos = Column(Integer, default=DEFAULT_SIMULADO_MINUTOS,
                           nullable=False)
+    # PDF de tablas e información adicional del examen (bytes en la
+    # base, como las imágenes); NULL = sin botón de tablas.
+    tablas_pdf = Column(LargeBinary, nullable=True)
+    tablas_nombre = Column(String(200), nullable=True)
     sort = Column(Integer, default=0)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -297,6 +314,9 @@ class Module(Base):
     materia_id = Column(Integer, ForeignKey("materias.id"), nullable=False)
     code = Column(String(20), nullable=False)  # M1, M2, M3 (único por materia)
     title = Column(String(200), nullable=False)
+    # Peso SOA del módulo en modo examen (%); NULL = sin peso definido
+    # (selección aleatoria simple). Exam P: 26.5 / 47 / 26.5.
+    peso_examen = Column(Float, nullable=True)
     sort = Column(Integer, default=0)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -954,6 +974,70 @@ def approved_questions(s, materia_id=None):
     return query
 
 
+def select_exam_questions(pool, k, rng=None):
+    """Elige k preguntas del pool para modo examen.
+
+    Si algún módulo del pool trae peso_examen, reparte k entre módulos
+    en proporción a los pesos normalizados (mayor resto), con tope de
+    disponibilidad por módulo; el faltante de un módulo sin preguntas
+    suficientes se redistribuye entre los que tengan cupo libre, en
+    proporción a su peso. Módulos sin peso cuentan como peso 0 solo si
+    otros sí traen; si ninguno trae peso, selección aleatoria simple.
+    El orden final se baraja para no agrupar por módulo."""
+    rng = rng or SystemRandom()
+    k = min(k, len(pool))
+    if k <= 0:
+        return []
+    by_module = {}
+    for q in pool:
+        by_module.setdefault(q.module_id, []).append(q)
+    weights = {}
+    for module_id, questions in by_module.items():
+        module = questions[0].module
+        peso = getattr(module, "peso_examen", None) if module else None
+        weights[module_id] = float(peso) if peso and peso > 0 else 0.0
+    if sum(weights.values()) <= 0:
+        return rng.sample(pool, k)
+    # Cupos por mayor resto, iterando para redistribuir faltantes.
+    quotas = {module_id: 0 for module_id in by_module}
+    remaining = k
+    while remaining > 0:
+        active = [m for m in by_module
+                  if quotas[m] < len(by_module[m]) and weights[m] > 0]
+        if not active:
+            # Solo quedan módulos sin peso con preguntas: relleno simple.
+            active = [m for m in by_module if quotas[m] < len(by_module[m])]
+            if not active:
+                break
+            for m in active:
+                weights[m] = 1.0
+        total_weight = sum(weights[m] for m in active)
+        raw = {m: remaining * weights[m] / total_weight for m in active}
+        assigned = 0
+        for m in active:
+            give = min(int(raw[m]), len(by_module[m]) - quotas[m])
+            quotas[m] += give
+            assigned += give
+        leftover = remaining - assigned
+        # Mayor resto primero, respetando disponibilidad.
+        for m in sorted(active, key=lambda m: raw[m] - int(raw[m]),
+                        reverse=True):
+            if leftover <= 0:
+                break
+            if quotas[m] < len(by_module[m]):
+                quotas[m] += 1
+                leftover -= 1
+        if leftover == remaining:
+            break  # sin avance posible (no debería pasar)
+        remaining = leftover
+    chosen = []
+    for module_id, quota in quotas.items():
+        if quota:
+            chosen.extend(rng.sample(by_module[module_id], quota))
+    rng.shuffle(chosen)
+    return chosen
+
+
 def create_attempt(s, user_id, kind, questions, filter_label, minutes=None,
                    materia=None):
     """Crea el intento con snapshot de cada pregunta (texto e
@@ -1381,9 +1465,11 @@ def materia_view(materia_id):
                 topic_rows.append({"topic": topic, "count": count})
             chapter_rows.append({"chapter": chapter, "count": chapter_total,
                                  "topic_rows": topic_rows})
+        modules = (s.query(Module).filter(Module.materia_id == materia.id)
+                   .order_by(Module.sort, Module.id).all())
         return render_template(
             "materia.html", materia=materia, available=available,
-            chapter_rows=chapter_rows)
+            chapter_rows=chapter_rows, modules=modules)
     finally:
         s.close()
 
@@ -1395,7 +1481,7 @@ def _start_examen(s, materia):
               "error")
         return redirect(url_for("materia_view", materia_id=materia.id))
     k = min(materia.exam_preguntas, len(pool))
-    chosen = SystemRandom().sample(pool, k)
+    chosen = select_exam_questions(pool, k)
     label = f"{materia.nombre} · Modo examen"
     if k < materia.exam_preguntas:
         label = (f"{materia.nombre} · Modo examen ({k} de "
@@ -1577,7 +1663,69 @@ def attempt_view(attempt_id):
             "intento.html", attempt=attempt, rows=attempt.questions,
             current=current, pos=pos, total=total, blanks=blanks,
             flagged=flagged, expires_ms=expires_ms,
+            tiene_tablas=_materia_tiene_tablas(s, attempt.materia_id),
             current_images=current.image_slots() if current else set())
+    finally:
+        s.close()
+
+
+def _materia_tiene_tablas(s, materia_id):
+    """True si la materia tiene PDF de tablas (sin cargar los bytes)."""
+    if not materia_id:
+        return False
+    return s.query(Materia.id).filter(
+        Materia.id == materia_id,
+        Materia.tablas_nombre.isnot(None)).first() is not None
+
+
+@app.route("/materia/<int:materia_id>/tablas.pdf")
+@login_required
+def materia_tablas(materia_id):
+    """PDF de tablas e información adicional del examen. Solo alumnos
+    con la materia habilitada (o admin); se abre en pestaña nueva sin
+    salir del intento."""
+    s = db()
+    try:
+        materia = _materia_o_403(s, materia_id)
+        if not materia.tablas_pdf:
+            abort(404)
+        nombre = materia.tablas_nombre or "tablas.pdf"
+        return Response(
+            materia.tablas_pdf, mimetype="application/pdf",
+            headers={
+                "Content-Disposition": f'inline; filename="{nombre}"',
+                "Cache-Control": "private, max-age=3600",
+            })
+    finally:
+        s.close()
+
+
+@app.route("/intento/<int:attempt_id>/autoguardar", methods=["POST"])
+@login_required
+def attempt_autosave(attempt_id):
+    """Autoguardado al marcar/desmarcar respuesta o flag: guarda la
+    pregunta indicada y devuelve el estado (blancos/marcadas) en JSON.
+    La navegación y la entrega siguen guardando por el formulario."""
+    s = db()
+    try:
+        attempt = get_own_attempt(s, attempt_id)
+        if maybe_expire(s, attempt):
+            s.commit()
+            return jsonify(ok=False, entregado=True), 409
+        if attempt.status == "entregado":
+            return jsonify(ok=False, entregado=True), 409
+        total = len(attempt.questions)
+        pos = request.form.get("posicion", 1, type=int) or 1
+        pos = max(1, min(pos, total)) if total else 1
+        row = attempt.questions[pos - 1] if total else None
+        if row is not None:
+            answer = (request.form.get("respuesta") or "").strip().upper()
+            row.selected_answer = answer if answer in ANSWER_KEYS else None
+            row.flagged = request.form.get("marcada") == "1"
+            s.commit()
+        blanks, flagged = attempt_pending(attempt)
+        return jsonify(ok=True, blanks=blanks, flagged=flagged,
+                       contestadas=total - blanks)
     finally:
         s.close()
 
@@ -1699,6 +1847,7 @@ def attempt_summary(attempt_id):
         return render_template(
             "resumen.html", attempt=attempt, rows=attempt.questions,
             total=len(attempt.questions), blanks=blanks, flagged=flagged,
+            tiene_tablas=_materia_tiene_tablas(s, attempt.materia_id),
             expires_ms=expires_ms)
     finally:
         s.close()
@@ -1908,6 +2057,25 @@ def admin_materia_edit(materia_id):
                                         materia_id=materia.id))
             for key, value in data.items():
                 setattr(materia, key, value)
+            archivo = request.files.get("tablas_pdf")
+            if archivo and archivo.filename:
+                datos = archivo.read()
+                if not datos.startswith(b"%PDF"):
+                    flash("El archivo de tablas debe ser un PDF.",
+                          "error")
+                    return redirect(url_for("admin_materia_edit",
+                                            materia_id=materia.id))
+                if len(datos) > 10 * 1024 * 1024:
+                    flash("El PDF de tablas no puede pasar de 10 MB.",
+                          "error")
+                    return redirect(url_for("admin_materia_edit",
+                                            materia_id=materia.id))
+                materia.tablas_pdf = datos
+                materia.tablas_nombre = os.path.basename(
+                    archivo.filename)[:200]
+            elif request.form.get("quitar_tablas") == "1":
+                materia.tablas_pdf = None
+                materia.tablas_nombre = None
             log_movimiento(s, admin_user(s), "editar_materia",
                            f"Editó la materia «{materia.nombre}» "
                            f"({'activa' if materia.activa else 'inactiva'}, "
@@ -2522,8 +2690,10 @@ def admin_module_create():
             return redirect(url_for("admin_catalogs"))
         sort = (s.query(func.max(Module.sort)).filter(
             Module.materia_id == materia.id).scalar() or 0) + 1
+        peso = request.form.get("peso_examen", type=float)
         module = Module(materia_id=materia.id, code=code, title=title,
-                        sort=sort)
+                        sort=sort,
+                        peso_examen=peso if peso and peso > 0 else None)
         s.add(module)
         s.flush()
         log_movimiento(s, admin_user(s), "crear_modulo",
@@ -2531,6 +2701,41 @@ def admin_module_create():
                        f"{materia.nombre}.")
         s.commit()
         flash(f"Módulo {code} creado en {materia.nombre}.", "ok")
+        return redirect(url_for("admin_catalogs"))
+    finally:
+        s.close()
+
+
+@app.route("/admin/catalogos/modulos/<int:module_id>/peso",
+           methods=["POST"])
+@login_required
+@admin_required
+def admin_module_peso(module_id):
+    """Peso SOA (%) del módulo en modo examen; vacío = sin peso."""
+    s = db()
+    try:
+        module = s.get(Module, module_id)
+        if module is None:
+            abort(404)
+        texto = (request.form.get("peso_examen") or "").strip()
+        if texto:
+            try:
+                peso = float(texto.replace(",", "."))
+            except ValueError:
+                peso = None
+            if peso is None or not (0 < peso <= 100):
+                flash("El peso debe ser un número entre 0 y 100, o "
+                      "vacío para quitarlo.", "error")
+                return redirect(url_for("admin_catalogs"))
+            module.peso_examen = peso
+        else:
+            module.peso_examen = None
+        log_movimiento(
+            s, admin_user(s), "peso_modulo",
+            f"Peso de examen de {module.materia.nombre} · "
+            f"{module.code}: {module.peso_examen}.")
+        s.commit()
+        flash(f"Peso de {module.code} actualizado.", "ok")
         return redirect(url_for("admin_catalogs"))
     finally:
         s.close()

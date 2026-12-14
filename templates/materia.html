@@ -3,10 +3,10 @@
 <p><a href="/mis-examenes">← Mis exámenes</a></p>
 <h1>{{ materia.nombre }}</h1>
 {% if materia.descripcion %}<p>{{ materia.descripcion }}</p>{% endif %}
+<p><strong>{{ "{:,}".format(available) }} preguntas para practicar</strong></p>
 
 <h2>Modo examen</h2>
 <div class="card">
-<p>Banco aprobado disponible: <strong>{{ available }}</strong> pregunta(s).</p>
 <p>El examen trae <strong>{{ materia.exam_preguntas }} preguntas</strong> en <strong>{{ materia.exam_minutos }} minutos</strong>, elegidas al azar sin repetir.
 {% if available < materia.exam_preguntas %}<span class="badge">Aviso: por ahora el banco aprobado tiene menos de {{ materia.exam_preguntas }}, así que el examen usará las {{ available }} disponibles.</span>{% endif %}</p>
 <p class="muted">Puedes responder, cambiar, desmarcar y marcar preguntas para revisar. Al acabarse el tiempo se entrega solo. La retroalimentación llega al final, en resultados.</p>
@@ -18,16 +18,22 @@
 <h2>Modo práctica</h2>
 <div class="card">
 <p class="muted">Elige uno o varios temas. Misma mecánica que el examen; la retroalimentación llega al final, en resultados.</p>
+<p>El temario se organiza en <strong>módulos</strong> (M1, M2, …) y dentro de cada módulo en <strong>capítulos</strong> (C1, C2, …):</p>
+<ul>
+{% for module in modules %}
+<li><strong>{{ module.code }} — {{ module.title }}</strong>{% if module.chapters %}: {% for chapter in module.chapters %}{{ chapter.code }} {{ chapter.title }}{% if not loop.last %} · {% endif %}{% endfor %}{% endif %}</li>
+{% endfor %}
+</ul>
 <form method="post" action="/materia/{{ materia.id }}/practica/iniciar" id="practica-form">
 {% for row in chapter_rows %}
 <fieldset style="border:1px solid #E5E5E8;border-radius:9px;margin:10px 0">
-<legend><strong>{{ row.chapter.module.code }} · {{ row.chapter.label }}</strong> ({{ row.count }} aprobada(s))</legend>
+<legend><strong>{{ row.chapter.module.code }} {{ row.chapter.module.title }} · {{ row.chapter.label }}</strong></legend>
 <label style="font-weight:400"><input type="checkbox" class="capitulo-check" data-capitulo="{{ row.chapter.id }}">
 Marcar todo el capítulo</label>
 {% for trow in row.topic_rows %}
 <label style="font-weight:400"><input type="checkbox" name="tema_ids" value="{{ trow.topic.id }}"
   class="tema-check" data-capitulo="{{ row.chapter.id }}" {% if not trow.count %}disabled{% endif %}>
-{{ trow.topic.name }} ({{ trow.count }} aprobada(s))</label>
+{{ trow.topic.name }}</label>
 {% else %}
 <p class="muted">Este capítulo aún no tiene temas.</p>
 {% endfor %}
