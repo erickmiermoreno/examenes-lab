@@ -1550,9 +1550,9 @@ def test_materia_sin_conteo_por_tema_banco_visible_y_codigos():
     assert "aprobada(s)" not in html
     assert "Banco aprobado disponible" not in html
     # explicación M/C con nombres completos
-    assert "M1 — Módulo 1" in html
-    assert "C1 Valor del dinero" in html
-    assert "C3 Amortización" in html
+    assert "M1 Módulo 1" in html
+    assert "C1 — Valor del dinero" in html
+    assert "C3 — Amortización" in html
     # pedir más de las disponibles avisa con el número
     r = c.post(f"/materia/{ids['materia']}/practica/comenzar",
                data={"tema_ids": [str(ids["t1"])], "cantidad": "99",
@@ -1803,3 +1803,35 @@ def test_login_ojito_mostrar_contrasena():
     assert "'Ocultar contraseña' : 'Mostrar contraseña'" in html
     # Diseño AMAT: rojo del ojito.
     assert ".password-toggle{" in html and "color:#F45355" in html
+
+
+def test_materia_practica_primero_desplegables_minutos_condicional():
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(4, ids)
+    set_config(preguntas=30, minutos=150)
+    html = c.get(f"/materia/{ids['materia']}").data.decode()
+    # Práctica primero, examen después
+    assert html.index("<h2>Modo práctica</h2>") < html.index("<h2>Modo examen</h2>")
+    # Lista exacta aprobada por Erick
+    for texto in [
+            "Entrena por capítulo y tema, a tu ritmo, con o sin cronómetro.",
+            "Traduce cada problema al español cuando lo necesites.",
+            "Pide hasta 3 hints por problema, uno por uno.",
+            "Al entregar, revisa la solución corta o la explicada paso a paso.",
+            "Consulta las tablas del examen sin salir de la pregunta.",
+            "Ve tu diagnóstico por módulo, capítulo y tema."]:
+        assert texto in html
+    # Examen con números de la materia
+    assert ("Simulacro como el real: 30 preguntas, 150 minutos, "
+            "pesos por módulo y sin ayudas.") in html
+    # Capítulos en menús desplegables con selección múltiple y marcar todo
+    assert '<details class="capitulo-desplegable"' in html
+    assert "<summary" in html and "Marcar todo el capítulo" in html
+    assert 'name="tema_ids"' in html and 'class="capitulo-check"' in html
+    # Minutos: oculto y deshabilitado hasta elegir tiempo limitado
+    assert '<option value="cuenta">Limitado</option>' in html
+    assert 'id="minutos-label" hidden' in html
+    assert 'id="minutos-input"' in html and "disabled" in html
+    assert "tiempoSelect.value === 'cuenta'" in html
+    assert "minutosInput.disabled = !limitado" in html
