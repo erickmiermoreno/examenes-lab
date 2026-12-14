@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/intento/{{ attempt.id }}/resultados">← Resultados</a></p>
+<h1>Asesor IA · Problema {{ row.position }}</h1>
+<p class="muted">{{ attempt.snap_materia }} · {{ attempt.kind_label }} ya entregado. Pregúntale tus dudas de esta pregunta; conoce el enunciado, la clave, la solución y tu respuesta.</p>
+
+<div class="card">
+<div class="richtext">{{ row.snap_stem|parrafos }}</div>
+{% if 'enunciado' in row_images %}<img class="qimg" src="/intento-pregunta/{{ row.id }}/imagen/enunciado" alt="Imagen del enunciado">{% endif %}
+{% for letter, text in row.options() %}
+<p class="option {% if letter == row.snap_answer_key %}correct{% elif letter == row.selected_answer %}incorrect{% endif %}">
+<strong>{{ letter }}.</strong> <span class="richtext">{{ text|parrafos }}</span>
+{% if letter == row.snap_answer_key %} <span class="badge ok">clave</span>{% endif %}
+{% if letter == row.selected_answer %} <span class="badge">tu respuesta</span>{% endif %}
+</p>
+{% endfor %}
+<p>{% if row.selected_answer %}Tu respuesta: <strong>{{ row.selected_answer }}</strong>{% else %}<strong>En blanco</strong>{% endif %}
+· Clave: <strong>{{ row.snap_answer_key }}</strong> ·
+{% if row.is_correct %}<span class="badge ok">Correcta</span>{% else %}<span class="badge bad">Incorrecta</span>{% endif %}</p>
+<h4>Solución</h4>
+<div class="richtext">{{ row.snap_solution|parrafos }}</div>
+{% if row.snap_solucion_extendida %}
+<details class="acompanamiento">
+<summary>Ver solución explicada</summary>
+<div class="acompanamiento-box"><div class="richtext">{{ row.snap_solucion_extendida|parrafos }}</div></div>
+</details>
+{% endif %}
+</div>
+
+<h2>Conversación</h2>
+{% for m in mensajes %}
+<div class="chat-msg {{ m.rol }}">
+<p class="muted" style="margin-top:0">{% if m.rol == 'alumno' %}Tú{% else %}Asesor IA{% endif %} · {{ m.created_at|fecha_hora }}</p>
+<div class="richtext">{{ m.contenido|parrafos }}</div>
+</div>
+{% else %}
+<p class="muted">Todavía no le preguntas nada de esta pregunta.</p>
+{% endfor %}
+
+{% if asesor_configurado %}
+<div class="card">
+<form method="post" action="/intento/{{ attempt.id }}/pregunta/{{ row.id }}/asesor">
+<label>Tu duda<textarea name="pregunta" rows="3" maxlength="2000" required placeholder="P. ej. ¿Por qué aquí se usa el complemento y no la definición directa?"></textarea></label>
+<button>Preguntar al asesor IA</button>
+</form>
+<p class="muted">La conversación queda registrada y tu profesor puede revisarla.</p>
+</div>
+{% else %}
+<div class="card">
+<p><strong>El asesor IA está en preparación.</strong> Todavía no está conectado, así que aún no puede responder dudas. Mientras tanto, revisa la solución explicada de arriba y pregúntale a tu profesor en clase.</p>
+<form method="post" action="/intento/{{ attempt.id }}/pregunta/{{ row.id }}/asesor">
+<label>Tu duda<textarea name="pregunta" rows="3" maxlength="2000" disabled placeholder="El asesor IA está en preparación"></textarea></label>
+<button disabled>Preguntar al asesor IA</button>
+</form>
+</div>
+{% endif %}
+{% endblock %}

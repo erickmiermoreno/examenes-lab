@@ -60,6 +60,18 @@ Reglas de negocio:
   del banco a CSV con las mismas columnas.
 - Estadística por reactivo: veces que salió en intentos entregados y
   % de acierto.
+- Acompañamiento (2026-12-14): traducción al español, 3 hints en orden
+  y solución extendida por pregunta (snapshot en el intento) + asesor IA
+  por pregunta tras entregar. Traducción e hints SOLO en modo práctica:
+  el modo examen/simulacro va limpio, sin ayudas. La solución extendida
+  y el asesor se ven en resultados (ambos modos, ya entregado). Todo
+  pasa por el interruptor `users.acompanamiento` (default True: hoy
+  para todos; mañana se apaga a quien no pague, ver
+  tiene_acompanamiento). El asesor llama a un modelo compatible con
+  OpenAI solo si hay ASESOR_IA_API_KEY y ASESOR_IA_MODELO en el
+  entorno; sin eso la UI lo dice honesto («asesor en preparación») y
+  no inventa respuestas. Reglas/notación del asesor: setting
+  `asesor_ia_reglas`, editable en /admin/asesor.
 - Todo cambio del admin (materias, catálogos, preguntas, aprobación,
   importación, acceso a materias, reportes, administradores) queda en
   la auditoría `movimientos`.
@@ -76,6 +88,9 @@ Pila: Python + Flask + SQLAlchemy.
 """
 import csv
 import io
+import json
+import urllib.error
+import urllib.request
 import os
 import re
 import secrets
@@ -244,6 +259,11 @@ class User(Base):
     phone = Column(String(30), unique=True, nullable=True)  # E.164 (+52...)
     password_hash = Column(String(255), nullable=False)
     is_admin = Column(Boolean, default=False)
+    # Interruptor del acompañamiento (traducción, hints, solución
+    # extendida, asesor IA). Hoy True para todos; cuando sea de paga se
+    # pone False a quien no pague (o el default pasa a False y se
+    # enciende al pagar). Todo el acceso pasa por tiene_acompanamiento.
+    acompanamiento = Column(Boolean, default=True, nullable=False)
     is_test_data = Column(Boolean, default=False)  # datos de prueba del seed
     central_id = Column(String(20), unique=True, nullable=True)  # ID central AMT-XXXXXX del portal
     created_at = Column(DateTime(timezone=True), default=utcnow)
@@ -415,6 +435,20 @@ class Question(Base):
     skill_id = Column(Integer, ForeignKey("skills.id"), nullable=True)
     status = Column(String(20), default="pendiente", nullable=False)
     difficulty = Column(String(20), nullable=True)  # facil/media/dificil
+    # Acompañamiento (opcionales; NULL = aún sin contenido cargado).
+    # Traducción al español del enunciado y de cada opción; hints en
+    # orden (1 orienta, 2 acerca, 3 casi resuelve); solución extendida
+    # paso a paso para resultados. Mismo formato LaTeX $...$ que el resto.
+    traduccion_enunciado = Column(Text, nullable=True)
+    traduccion_opcion_a = Column(Text, nullable=True)
+    traduccion_opcion_b = Column(Text, nullable=True)
+    traduccion_opcion_c = Column(Text, nullable=True)
+    traduccion_opcion_d = Column(Text, nullable=True)
+    traduccion_opcion_e = Column(Text, nullable=True)
+    hint_1 = Column(Text, nullable=True)
+    hint_2 = Column(Text, nullable=True)
+    hint_3 = Column(Text, nullable=True)
+    solucion_extendida = Column(Text, nullable=True)
     origen = Column(String(20), default="amat", nullable=False)  # soa/amat
     anio_banco = Column(Integer, nullable=True)  # versión del banco, ej. 2026
     numero_origen = Column(Integer, nullable=True)  # núm. en el set origen
@@ -439,6 +473,24 @@ class Question(Base):
                 ("C", self.option_c), ("D", self.option_d),
                 ("E", self.option_e)]
 
+    @property
+    def tiene_traduccion(self):
+        return bool((self.traduccion_enunciado or "").strip())
+
+    def traduccion_options(self):
+        return [("A", self.traduccion_opcion_a),
+                ("B", self.traduccion_opcion_b),
+                ("C", self.traduccion_opcion_c),
+                ("D", self.traduccion_opcion_d),
+                ("E", self.traduccion_opcion_e)]
+
+    def hints(self):
+        """Hints cargados, en orden, como [(nivel, texto)] con niveles
+        1..n compactos (si falta el 2, el 3 se abre como segundo)."""
+        textos = [t for t in (self.hint_1, self.hint_2, self.hint_3)
+                  if t and t.strip()]
+        return list(enumerate(textos, start=1))
+
 
 class QuestionImage(Base):
     """Imagen de una pregunta en un slot (enunciado, opcion_a..e,
@@ -461,7 +513,8 @@ class Setting(Base):
     __tablename__ = "settings"
     id = Column(Integer, primary_key=True)
     key = Column(String(80), unique=True, nullable=False)
-    value = Column(String(200), nullable=False)
+    # Text (no String(200)): las reglas del asesor IA son un texto largo.
+    value = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -518,6 +571,19 @@ class AttemptQuestion(Base):
     snap_option_e = Column(Text, nullable=False)
     snap_answer_key = Column(String(1), nullable=False)
     snap_solution = Column(Text, nullable=False)
+    # Snapshot del acompañamiento al crear el intento (mismo criterio
+    # que el resto: editar la pregunta no cambia intentos en curso ni
+    # resultados ya entregados).
+    snap_traduccion_enunciado = Column(Text, nullable=True)
+    snap_traduccion_opcion_a = Column(Text, nullable=True)
+    snap_traduccion_opcion_b = Column(Text, nullable=True)
+    snap_traduccion_opcion_c = Column(Text, nullable=True)
+    snap_traduccion_opcion_d = Column(Text, nullable=True)
+    snap_traduccion_opcion_e = Column(Text, nullable=True)
+    snap_hint_1 = Column(Text, nullable=True)
+    snap_hint_2 = Column(Text, nullable=True)
+    snap_hint_3 = Column(Text, nullable=True)
+    snap_solucion_extendida = Column(Text, nullable=True)
     snap_module = Column(String(220), nullable=False, default="")
     snap_chapter = Column(String(220), nullable=False, default="")
     snap_topic = Column(String(200), nullable=False, default="")
@@ -537,6 +603,22 @@ class AttemptQuestion(Base):
         return [("A", self.snap_option_a), ("B", self.snap_option_b),
                 ("C", self.snap_option_c), ("D", self.snap_option_d),
                 ("E", self.snap_option_e)]
+
+    @property
+    def tiene_traduccion(self):
+        return bool((self.snap_traduccion_enunciado or "").strip())
+
+    def traduccion_options(self):
+        return [("A", self.snap_traduccion_opcion_a),
+                ("B", self.snap_traduccion_opcion_b),
+                ("C", self.snap_traduccion_opcion_c),
+                ("D", self.snap_traduccion_opcion_d),
+                ("E", self.snap_traduccion_opcion_e)]
+
+    def hints(self):
+        textos = [t for t in (self.snap_hint_1, self.snap_hint_2,
+                              self.snap_hint_3) if t and t.strip()]
+        return list(enumerate(textos, start=1))
 
     @property
     def is_correct(self):
@@ -580,6 +662,57 @@ class QuestionReport(Base):
     question = relationship("Question")
     attempt_question = relationship("AttemptQuestion")
     user = relationship("User")
+
+
+class HintUso(Base):
+    """Un hint abierto por un alumno en una pregunta de su intento.
+    Único por (attempt_question, nivel): pedir dos veces el mismo nivel
+    no duplica; el siguiente nivel es count+1, sin saltar."""
+    __tablename__ = "hint_usos"
+    __table_args__ = (UniqueConstraint("attempt_question_id", "nivel"),)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    attempt_question_id = Column(
+        Integer, ForeignKey("attempt_questions.id"), nullable=False)
+    nivel = Column(Integer, nullable=False)  # 1..3, en orden
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+    user = relationship("User")
+    attempt_question = relationship("AttemptQuestion")
+
+
+class AsesorConversacion(Base):
+    """Chat del alumno con el asesor IA sobre UNA pregunta ya entregada
+    (una conversación por pregunta de intento). Se guarda completa para
+    revisión del admin en /admin/asesor."""
+    __tablename__ = "asesor_conversaciones"
+    __table_args__ = (UniqueConstraint("attempt_question_id"),)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    attempt_question_id = Column(
+        Integer, ForeignKey("attempt_questions.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow,
+                        onupdate=utcnow)
+
+    user = relationship("User")
+    attempt_question = relationship("AttemptQuestion")
+    mensajes = relationship("AsesorMensaje", back_populates="conversacion",
+                            cascade="all, delete-orphan",
+                            order_by="AsesorMensaje.id")
+
+
+class AsesorMensaje(Base):
+    __tablename__ = "asesor_mensajes"
+    id = Column(Integer, primary_key=True)
+    conversacion_id = Column(
+        Integer, ForeignKey("asesor_conversaciones.id"), nullable=False)
+    rol = Column(String(20), nullable=False)  # alumno / asesor
+    contenido = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+    conversacion = relationship("AsesorConversacion",
+                                back_populates="mensajes")
 
 
 class Movimiento(Base):
@@ -1013,6 +1146,127 @@ def materia_defaults(s):
             get_setting_int(s, "simulado_minutos", DEFAULT_SIMULADO_MINUTOS))
 
 
+# ---------------------------------------------------------------- acompañamiento
+def tiene_acompanamiento(user):
+    """Interruptor del acompañamiento (traducción, hints, solución
+    extendida y asesor IA). Hoy `users.acompanamiento` nace en True:
+    disponible para todos. Cuando sea de paga: poner False a quien no
+    pague (panel → alumno) o cambiar el default a False y encenderlo al
+    registrar el pago; no hay que tocar ninguna ruta, todas pasan por
+    aquí. Admin/dueño siempre lo tienen (para revisar contenido)."""
+    if user is None:
+        return False
+    if user.is_admin_effective:
+        return True
+    return bool(getattr(user, "acompanamiento", True))
+
+
+def acompanamiento_en_curso(attempt, user):
+    """Ayudas durante el intento (traducción e hints): SOLO práctica.
+    El modo examen/simulacro va limpio, sin ayudas, aunque el alumno
+    tenga el acompañamiento encendido."""
+    return (attempt is not None and attempt.kind == "practica"
+            and tiene_acompanamiento(user))
+
+
+def get_setting_text(s, key, default=""):
+    row = s.query(Setting).filter(Setting.key == key).first()
+    return row.value if row and row.value else default
+
+
+ASESOR_REGLAS_KEY = "asesor_ia_reglas"
+ASESOR_MAX_MENSAJES = 30  # preguntas del alumno por conversación
+ASESOR_REGLAS_DEFAULT = (
+    "Eres el asesor de AMAT para alumnos que ya entregaron su práctica "
+    "o examen y están revisando una pregunta concreta. Responde en "
+    "español, con calidez y claridad, como un profesor que explica en "
+    "el pizarrón. Usa la notación del curso: probabilidad P(A), "
+    "esperanza E[X], varianza Var(X), función de densidad f_X(x), "
+    "función de distribución F_X(x); escribe las fórmulas en LaTeX "
+    "entre $...$. Explica el porqué de cada paso, no solo el resultado; "
+    "si el alumno se equivocó, señala dónde se desvió su razonamiento "
+    "sin regañarlo. Apóyate solo en el enunciado, las opciones, la "
+    "clave y la solución que se te dan: no inventes datos ni cambies "
+    "la clave. Si la duda es de otro tema, respóndela breve y regresa "
+    "a esta pregunta. Sé conciso: unos pocos párrafos, salvo que el "
+    "alumno pida el desarrollo completo."
+)
+
+
+def asesor_reglas(s):
+    """Reglas/notación del asesor: setting editable en /admin/asesor,
+    con el texto por defecto de arriba si nadie lo ha editado."""
+    return get_setting_text(s, ASESOR_REGLAS_KEY, ASESOR_REGLAS_DEFAULT)
+
+
+def asesor_configurado():
+    """True si el entorno trae clave y modelo. Se lee en cada llamada
+    (nunca en import), igual que INTERNAL_DELETE_TOKEN. Sin esto, la UI
+    dice «asesor en preparación» y no se inventa ninguna respuesta."""
+    return bool(os.environ.get("ASESOR_IA_API_KEY")
+                and os.environ.get("ASESOR_IA_MODELO"))
+
+
+class AsesorError(Exception):
+    """El modelo no respondió (red, clave, formato). Se le dice honesto
+    al alumno; nunca se guarda una respuesta inventada."""
+
+
+def llamar_asesor_ia(mensajes):
+    """Llama a un endpoint compatible con OpenAI (chat/completions).
+    Configuración SOLO por entorno: ASESOR_IA_API_KEY, ASESOR_IA_MODELO
+    y ASESOR_IA_URL (opcional; default la de OpenAI). Devuelve el texto
+    del asesor o levanta AsesorError."""
+    api_key = os.environ.get("ASESOR_IA_API_KEY")
+    modelo = os.environ.get("ASESOR_IA_MODELO")
+    url = (os.environ.get("ASESOR_IA_URL")
+           or "https://api.openai.com/v1/chat/completions")
+    if not api_key or not modelo:
+        raise AsesorError("asesor_no_configurado")
+    payload = json.dumps({
+        "model": modelo, "messages": mensajes, "temperature": 0.3,
+    }).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise AsesorError(str(exc)) from exc
+    try:
+        texto = data["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise AsesorError("respuesta_inesperada") from exc
+    if not texto:
+        raise AsesorError("respuesta_vacia")
+    return texto
+
+
+def contexto_asesor(attempt, row):
+    """Contexto que se le da al modelo: la pregunta completa con clave,
+    solución y la respuesta del alumno (solo tras entregar)."""
+    opciones = "\n".join(f"{letra}. {texto}"
+                          for letra, texto in row.options())
+    respuesta = row.selected_answer or "en blanco"
+    partes = [
+        f"Materia: {attempt.snap_materia} ({attempt.kind_label}).",
+        f"Enunciado:\n{row.snap_stem}",
+        f"Opciones:\n{opciones}",
+        f"Clave correcta: {row.snap_answer_key}.",
+        f"Respuesta del alumno: {respuesta}.",
+        f"Solución corta:\n{row.snap_solution}",
+    ]
+    if row.snap_solucion_extendida:
+        partes.append(
+            f"Solución extendida:\n{row.snap_solucion_extendida}")
+    if row.tiene_traduccion:
+        partes.append(
+            f"Traducción del enunciado:\n{row.snap_traduccion_enunciado}")
+    return "\n\n".join(partes)
+
+
 # ---------------------------------------------------------------- intentos
 def approved_questions(s, materia_id=None):
     """Preguntas aprobadas (las únicas que entran a examen/práctica)."""
@@ -1108,6 +1362,15 @@ def create_attempt(s, user_id, kind, questions, filter_label, minutes=None,
             snap_option_c=q.option_c, snap_option_d=q.option_d,
             snap_option_e=q.option_e, snap_answer_key=q.answer_key,
             snap_solution=q.solution,
+            snap_traduccion_enunciado=q.traduccion_enunciado,
+            snap_traduccion_opcion_a=q.traduccion_opcion_a,
+            snap_traduccion_opcion_b=q.traduccion_opcion_b,
+            snap_traduccion_opcion_c=q.traduccion_opcion_c,
+            snap_traduccion_opcion_d=q.traduccion_opcion_d,
+            snap_traduccion_opcion_e=q.traduccion_opcion_e,
+            snap_hint_1=q.hint_1, snap_hint_2=q.hint_2,
+            snap_hint_3=q.hint_3,
+            snap_solucion_extendida=q.solucion_extendida,
             snap_module=q.module.label if q.module else "",
             snap_chapter=q.chapter.label if q.chapter else "",
             snap_topic=q.topic.name if q.topic else "")
@@ -1172,9 +1435,14 @@ def breakdown(rows, attr):
     return result
 
 
-def results_data(attempt):
+def results_data(attempt, viewer=None):
     rows = attempt.questions
     return {
+        # Solución extendida y asesor en resultados: con el interruptor
+        # encendido (admin siempre). Sin viewer, se asume que sí.
+        "acompanamiento": (tiene_acompanamiento(viewer)
+                           if viewer is not None else True),
+        "asesor_configurado": asesor_configurado(),
         "attempt": attempt, "rows": rows,
         "row_images": {r.id: r.image_slots() for r in rows},
         "by_module": breakdown(rows, "snap_module"),
@@ -1903,10 +2171,19 @@ def attempt_view(attempt_id):
         if attempt.expires_at:
             expires_ms = int(_naive(attempt.expires_at)
                              .replace(tzinfo=timezone.utc).timestamp() * 1000)
+        viewer = s.get(User, session.get("user_id"))
+        hints_abiertos = []
+        if current is not None:
+            niveles = {u.nivel for u in s.query(HintUso).filter(
+                HintUso.attempt_question_id == current.id).all()}
+            hints_abiertos = [(n, t) for n, t in current.hints()
+                              if n in niveles]
         return render_template(
             "intento.html", attempt=attempt, rows=attempt.questions,
             current=current, pos=pos, total=total, blanks=blanks,
             flagged=flagged, expires_ms=expires_ms,
+            acompanamiento=acompanamiento_en_curso(attempt, viewer),
+            hints_abiertos=hints_abiertos,
             tiene_tablas=_materia_tiene_tablas(s, attempt.materia_id),
             current_images=current.image_slots() if current else set())
     finally:
@@ -2002,6 +2279,21 @@ def attempt_save(attempt_id):
             answer = (request.form.get("respuesta") or "").strip().upper()
             row.selected_answer = answer if answer in ANSWER_KEYS else None
             row.flagged = request.form.get("marcada") == "1"
+        if accion == "hint":
+            # Pedir hint (solo práctica con acompañamiento): se guarda la
+            # respuesta actual y se abre el siguiente nivel en orden, sin
+            # saltar. En examen o sin acompañamiento no se abre nada.
+            viewer = s.get(User, session.get("user_id"))
+            if row is not None and acompanamiento_en_curso(attempt, viewer):
+                abiertos = s.query(HintUso).filter(
+                    HintUso.attempt_question_id == row.id).count()
+                if abiertos < len(row.hints()):
+                    s.add(HintUso(user_id=attempt.user_id,
+                                  attempt_question_id=row.id,
+                                  nivel=abiertos + 1))
+            s.commit()
+            return redirect(url_for("attempt_view",
+                                    attempt_id=attempt.id, q=pos))
         s.commit()
         if accion == "anterior":
             pos = max(1, pos - 1)
@@ -2107,7 +2399,8 @@ def attempt_results(attempt_id):
             s.commit()
         if attempt.status != "entregado":
             return redirect(url_for("attempt_view", attempt_id=attempt.id))
-        data = results_data(attempt)
+        data = results_data(
+            attempt, viewer=s.get(User, session.get("user_id")))
         data["student"] = attempt.user
         data["is_admin_view"] = attempt.user_id != session.get("user_id")
         return render_template("resultados.html", **data)
@@ -2197,6 +2490,97 @@ def report_question(attempt_id, aq_id):
         s.close()
 
 
+@app.route("/intento/<int:attempt_id>/pregunta/<int:aq_id>/asesor",
+           methods=["GET", "POST"])
+@login_required
+def asesor_chat(attempt_id, aq_id):
+    """Chat con el asesor IA sobre una pregunta YA entregada. Sin clave
+    en el entorno, la pantalla completa se muestra con el mensaje
+    honesto de «asesor en preparación» y no se guarda ni se inventa
+    ninguna respuesta."""
+    s = db()
+    try:
+        attempt = get_own_attempt(s, attempt_id)
+        row = s.get(AttemptQuestion, aq_id)
+        if row is None or row.attempt_id != attempt.id:
+            abort(404)
+        if maybe_expire(s, attempt):
+            s.commit()
+        if attempt.status != "entregado":
+            flash("El asesor IA está disponible al entregar, en tus "
+                  "resultados.", "warn")
+            return redirect(url_for("attempt_view",
+                                    attempt_id=attempt.id))
+        viewer = s.get(User, session.get("user_id"))
+        if not tiene_acompanamiento(viewer):
+            flash("El acompañamiento (traducción, hints, solución "
+                  "explicada y asesor IA) no está activado en tu cuenta. "
+                  "Pregunta en AMAT cómo desbloquearlo.", "warn")
+            return redirect(url_for("attempt_results",
+                                    attempt_id=attempt.id))
+        conversacion = s.query(AsesorConversacion).filter(
+            AsesorConversacion.attempt_question_id == row.id).first()
+        if request.method == "POST":
+            if not asesor_configurado():
+                flash("El asesor IA está en preparación: todavía no "
+                      "puede responder. Tu duda no se envió.", "warn")
+                return redirect(url_for("asesor_chat",
+                                        attempt_id=attempt.id, aq_id=row.id))
+            pregunta = (request.form.get("pregunta") or "").strip()[:2000]
+            if not pregunta:
+                flash("Escribe tu duda para el asesor.", "warn")
+                return redirect(url_for("asesor_chat",
+                                        attempt_id=attempt.id, aq_id=row.id))
+            if conversacion is None:
+                conversacion = AsesorConversacion(
+                    user_id=attempt.user_id, attempt_question_id=row.id)
+                s.add(conversacion)
+                s.flush()
+            hechas = sum(1 for m in conversacion.mensajes
+                         if m.rol == "alumno")
+            if hechas >= ASESOR_MAX_MENSAJES:
+                flash("Llegaste al límite de preguntas de esta "
+                      "conversación. Si sigues con duda, pregúntale a tu "
+                      "profesor.", "warn")
+                return redirect(url_for("asesor_chat",
+                                        attempt_id=attempt.id, aq_id=row.id))
+            s.add(AsesorMensaje(conversacion_id=conversacion.id,
+                                rol="alumno", contenido=pregunta))
+            s.flush()
+            mensajes = [{
+                "role": "system",
+                "content": asesor_reglas(s) + "\n\n" + contexto_asesor(
+                    attempt, row),
+            }]
+            for m in conversacion.mensajes[-20:]:
+                mensajes.append({
+                    "role": "user" if m.rol == "alumno" else "assistant",
+                    "content": m.contenido})
+            try:
+                respuesta = llamar_asesor_ia(mensajes)
+            except AsesorError:
+                s.commit()  # la duda del alumno sí queda registrada
+                flash("El asesor IA no pudo responder ahorita. Tu duda "
+                      "quedó guardada; inténtalo de nuevo en un rato.",
+                      "warn")
+                return redirect(url_for("asesor_chat",
+                                        attempt_id=attempt.id, aq_id=row.id))
+            s.add(AsesorMensaje(conversacion_id=conversacion.id,
+                                rol="asesor", contenido=respuesta))
+            conversacion.updated_at = utcnow()
+            s.commit()
+            return redirect(url_for("asesor_chat",
+                                    attempt_id=attempt.id, aq_id=row.id))
+        return render_template(
+            "asesor.html", attempt=attempt, row=row,
+            conversacion=conversacion,
+            mensajes=conversacion.mensajes if conversacion else [],
+            asesor_configurado=asesor_configurado(),
+            row_images=row.image_slots())
+    finally:
+        s.close()
+
+
 # ---------------------------------------------------------------- admin
 @app.route("/admin")
 @login_required
@@ -2221,6 +2605,7 @@ def admin():
             "alumnos": s.query(User).count(),
             "reportes_pendientes": s.query(QuestionReport).filter(
                 QuestionReport.estado == "pendiente").count(),
+            "conversaciones_asesor": s.query(AsesorConversacion).count(),
         }
         materias = (s.query(Materia)
                     .order_by(Materia.sort, Materia.id).all())
@@ -2523,6 +2908,16 @@ def _question_from_form(s, form):
         "option_e": clean("option_e"),
         "answer_key": clean("answer_key").upper(),
         "solution": clean("solution"),
+        "traduccion_enunciado": clean("traduccion_enunciado") or None,
+        "traduccion_opcion_a": clean("traduccion_opcion_a") or None,
+        "traduccion_opcion_b": clean("traduccion_opcion_b") or None,
+        "traduccion_opcion_c": clean("traduccion_opcion_c") or None,
+        "traduccion_opcion_d": clean("traduccion_opcion_d") or None,
+        "traduccion_opcion_e": clean("traduccion_opcion_e") or None,
+        "hint_1": clean("hint_1") or None,
+        "hint_2": clean("hint_2") or None,
+        "hint_3": clean("hint_3") or None,
+        "solucion_extendida": clean("solucion_extendida") or None,
         "status": normalize_status(clean("status")) or "pendiente",
         "difficulty": clean("difficulty") or None,
         "origen": clean("origen").lower() or "amat",
@@ -3136,6 +3531,81 @@ def admin_alumno_detail(user_id):
         s.close()
 
 
+@app.route("/admin/alumnos/<int:user_id>/acompanamiento",
+           methods=["POST"])
+@login_required
+@admin_required
+def admin_alumno_acompanamiento(user_id):
+    """Interruptor del acompañamiento por alumno (hoy encendido para
+    todos; es la palanca para restringirlo a paga después)."""
+    s = db()
+    try:
+        user = s.get(User, user_id)
+        if user is None:
+            abort(404)
+        user.acompanamiento = request.form.get("acompanamiento") == "1"
+        log_movimiento(
+            s, admin_user(s), "acompanamiento",
+            f"{'Encendió' if user.acompanamiento else 'Apagó'} el "
+            f"acompañamiento de {user.name}.")
+        s.commit()
+        flash(f"Acompañamiento de {user.name}: "
+              f"{'encendido' if user.acompanamiento else 'apagado'}.", "ok")
+        return redirect(url_for("admin_alumno_detail", user_id=user.id))
+    finally:
+        s.close()
+
+
+@app.route("/admin/asesor", methods=["GET", "POST"])
+@login_required
+@admin_required
+def admin_asesor():
+    """Reglas/notación del asesor IA (setting editable) y conversaciones
+    recientes para revisión. El estado dice si hay clave/modelo en el
+    entorno, sin mostrar ningún valor secreto."""
+    s = db()
+    try:
+        if request.method == "POST":
+            reglas = (request.form.get("reglas") or "").strip()[:8000]
+            if not reglas:
+                flash("Las reglas no pueden quedar vacías.", "error")
+                return redirect(url_for("admin_asesor"))
+            set_setting(s, ASESOR_REGLAS_KEY, reglas)
+            log_movimiento(s, admin_user(s), "asesor_reglas",
+                           "Editó las reglas/notación del asesor IA.")
+            s.commit()
+            flash("Reglas del asesor IA guardadas.", "ok")
+            return redirect(url_for("admin_asesor"))
+        conversaciones = (s.query(AsesorConversacion)
+                          .order_by(AsesorConversacion.updated_at.desc(),
+                                    AsesorConversacion.id.desc())
+                          .limit(100).all())
+        return render_template(
+            "admin_asesor.html", reglas=asesor_reglas(s),
+            asesor_configurado=asesor_configurado(),
+            modelo=os.environ.get("ASESOR_IA_MODELO") or "",
+            conversaciones=conversaciones)
+    finally:
+        s.close()
+
+
+@app.route("/admin/asesor/<int:conversacion_id>")
+@login_required
+@admin_required
+def admin_asesor_detalle(conversacion_id):
+    s = db()
+    try:
+        conversacion = s.get(AsesorConversacion, conversacion_id)
+        if conversacion is None:
+            abort(404)
+        row = conversacion.attempt_question
+        return render_template(
+            "admin_asesor_detalle.html", conversacion=conversacion,
+            row=row, attempt=row.attempt if row else None)
+    finally:
+        s.close()
+
+
 @app.route("/admin/reportes")
 @login_required
 @admin_required
@@ -3203,7 +3673,8 @@ def admin_attempt_detail(attempt_id):
             flash("Ese intento sigue en curso; aún no hay resultados.",
                   "warn")
             return redirect(url_for("admin_attempts"))
-        data = results_data(attempt)
+        data = results_data(
+            attempt, viewer=s.get(User, session.get("user_id")))
         data["student"] = attempt.user
         data["is_admin_view"] = True
         return render_template("resultados.html", **data)
@@ -3283,7 +3754,8 @@ def admin_remove_admin(user_id):
 def _zero_account_counts():
     return {"intentos": 0, "intentos_entregados": 0, "respuestas": 0,
             "mejor_puntaje": None, "promedio_puntaje": None,
-            "materias_habilitadas": 0, "reportes": 0}
+            "materias_habilitadas": 0, "reportes": 0,
+            "hints_usados": 0, "conversaciones_asesor": 0}
 
 
 def find_local_user_by_central(s, central_id=None, email=None):
@@ -3322,6 +3794,10 @@ def student_account_counts(s, user):
             UserMateria.user_id == user.id).count(),
         "reportes": s.query(QuestionReport).filter(
             QuestionReport.user_id == user.id).count(),
+        "hints_usados": s.query(HintUso).filter(
+            HintUso.user_id == user.id).count(),
+        "conversaciones_asesor": s.query(AsesorConversacion).filter(
+            AsesorConversacion.user_id == user.id).count(),
     }
 
 
@@ -3340,6 +3816,18 @@ def delete_student_account(s, user):
             s.query(AttemptQuestionImage).filter(
                 AttemptQuestionImage.attempt_question_id.in_(aq_ids)
             ).delete(synchronize_session=False)
+            s.query(HintUso).filter(
+                HintUso.attempt_question_id.in_(aq_ids)
+            ).delete(synchronize_session=False)
+            conv_ids = [c.id for c in s.query(AsesorConversacion).filter(
+                AsesorConversacion.attempt_question_id.in_(aq_ids)).all()]
+            if conv_ids:
+                s.query(AsesorMensaje).filter(
+                    AsesorMensaje.conversacion_id.in_(conv_ids)
+                ).delete(synchronize_session=False)
+                s.query(AsesorConversacion).filter(
+                    AsesorConversacion.id.in_(conv_ids)
+                ).delete(synchronize_session=False)
         s.query(AttemptQuestion).filter(
             AttemptQuestion.attempt_id.in_(attempt_ids)).delete(
             synchronize_session=False)
@@ -3386,7 +3874,9 @@ def internal_cuenta_resumen():
                 "se_borra": ["intentos de examen y práctica",
                              "respuestas y resultados",
                              "materias habilitadas",
-                             "reportes de error"],
+                             "reportes de error",
+                             "hints usados y conversaciones con el "
+                             "asesor IA"],
                 "se_conserva": ["preguntas y catálogos (banco)",
                                 "auditoría de movimientos"]}
     finally:

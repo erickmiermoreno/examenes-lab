@@ -21,6 +21,17 @@
 </form>
 </div>
 
+<h2>Acompañamiento</h2>
+<div class="card">
+<p>Traducción, hints, solución explicada y asesor IA:
+{% if user.acompanamiento %}<span class="badge ok">Encendido</span>{% else %}<span class="badge bad">Apagado</span>{% endif %}</p>
+<p class="muted">Hoy está encendido para todos. Este interruptor es la palanca para restringirlo a paga después, alumno por alumno.{% if user.is_admin_effective %} Es administrador: lo tiene siempre, aunque aquí diga apagado.{% endif %}</p>
+<form method="post" action="/admin/alumnos/{{ user.id }}/acompanamiento">
+{% if user.acompanamiento %}<input type="hidden" name="acompanamiento" value="0"><button class="secondary">Apagar acompañamiento</button>
+{% else %}<input type="hidden" name="acompanamiento" value="1"><button>Encender acompañamiento</button>{% endif %}
+</form>
+</div>
+
 <h2>Historial de intentos</h2>
 <div class="card">
 {% if attempts %}

@@ -19,6 +19,20 @@
 </select></label>
 </div>
 <label>Solución<textarea name="solution" id="f-solution" rows="5" required>{{ question.solution if question else '' }}</textarea></label>
+<h3>Acompañamiento (opcional; se carga después por capítulo)</h3>
+<p class="muted">Traducción e hints solo se ven en modo práctica (el examen va limpio); la solución explicada y el asesor IA, en resultados tras entregar. Deja vacío lo que aún no tenga contenido: sin traducción no aparece el botón, sin hints no aparece «Pedir hint».</p>
+<label>Traducción del enunciado (español)<textarea name="traduccion_enunciado" id="f-trad" rows="4">{{ question.traduccion_enunciado if question and question.traduccion_enunciado else '' }}</textarea></label>
+<div class="grid">
+<label>Traducción opción A<textarea name="traduccion_opcion_a" rows="2">{{ question.traduccion_opcion_a if question and question.traduccion_opcion_a else '' }}</textarea></label>
+<label>Traducción opción B<textarea name="traduccion_opcion_b" rows="2">{{ question.traduccion_opcion_b if question and question.traduccion_opcion_b else '' }}</textarea></label>
+<label>Traducción opción C<textarea name="traduccion_opcion_c" rows="2">{{ question.traduccion_opcion_c if question and question.traduccion_opcion_c else '' }}</textarea></label>
+<label>Traducción opción D<textarea name="traduccion_opcion_d" rows="2">{{ question.traduccion_opcion_d if question and question.traduccion_opcion_d else '' }}</textarea></label>
+<label>Traducción opción E<textarea name="traduccion_opcion_e" rows="2">{{ question.traduccion_opcion_e if question and question.traduccion_opcion_e else '' }}</textarea></label>
+</div>
+<label>Hint 1 (orienta: qué concepto entra)<textarea name="hint_1" id="f-hint1" rows="2">{{ question.hint_1 if question and question.hint_1 else '' }}</textarea></label>
+<label>Hint 2 (acerca: planteamiento)<textarea name="hint_2" id="f-hint2" rows="2">{{ question.hint_2 if question and question.hint_2 else '' }}</textarea></label>
+<label>Hint 3 (casi resuelve: último paso)<textarea name="hint_3" id="f-hint3" rows="2">{{ question.hint_3 if question and question.hint_3 else '' }}</textarea></label>
+<label>Solución extendida / explicada (paso a paso, para resultados)<textarea name="solucion_extendida" id="f-sol-ext" rows="6">{{ question.solucion_extendida if question and question.solucion_extendida else '' }}</textarea></label>
 <div class="grid">
 <label>Materia<select name="materia_id" required><option value="">— elegir —</option>
 {% for m in materias %}<option value="{{ m.id }}" {% if question and question.materia_id == m.id %}selected{% endif %}>{{ m.nombre }}</option>{% endfor %}</select></label>
@@ -74,6 +88,12 @@
 <div id="preview-options"></div>
 <h3>Solución</h3>
 <div id="preview-solution" class="muted">…</div>
+<h3>Traducción (español)</h3>
+<div id="preview-trad" class="muted">…</div>
+<h3>Hints</h3>
+<div id="preview-hints" class="muted">…</div>
+<h3>Solución explicada</h3>
+<div id="preview-sol-ext" class="muted">…</div>
 </div>
 <script>
 // Vista previa segura: el texto se pone con textContent (nunca innerHTML
@@ -107,8 +127,23 @@
     });
     renderInto(document.getElementById('preview-solution'),
                document.getElementById('f-solution').value || '…');
+    renderInto(document.getElementById('preview-trad'),
+               document.getElementById('f-trad').value || '…');
+    var hints = document.getElementById('preview-hints');
+    hints.textContent = '';
+    ['f-hint1','f-hint2','f-hint3'].forEach(function (id, i) {
+      var v = document.getElementById(id).value;
+      if (!v) return;
+      var p = document.createElement('p');
+      renderInto(p, 'Hint ' + (i + 1) + '. ' + v);
+      hints.appendChild(p);
+    });
+    if (!hints.textContent) hints.textContent = '…';
+    renderInto(document.getElementById('preview-sol-ext'),
+               document.getElementById('f-sol-ext').value || '…');
   }
-  ['f-stem','f-a','f-b','f-c','f-d','f-e','f-solution'].forEach(function (id) {
+  ['f-stem','f-a','f-b','f-c','f-d','f-e','f-solution','f-trad',
+   'f-hint1','f-hint2','f-hint3','f-sol-ext'].forEach(function (id) {
     document.getElementById(id).addEventListener('input', sync);
   });
   document.addEventListener('DOMContentLoaded', sync);

@@ -51,6 +51,15 @@
 <h4>Solución</h4>
 <div class="richtext">{{ r.snap_solution|parrafos }}</div>
 {% if 'solucion' in imgs %}<img class="qimg" src="/intento-pregunta/{{ r.id }}/imagen/solucion" alt="Imagen de la solución">{% endif %}
+{% if acompanamiento and r.snap_solucion_extendida %}
+<details class="acompanamiento">
+<summary>Ver solución explicada</summary>
+<div class="acompanamiento-box"><div class="richtext">{{ r.snap_solucion_extendida|parrafos }}</div></div>
+</details>
+{% endif %}
+{% if acompanamiento and not is_admin_view %}
+<p><a class="btn" href="/intento/{{ attempt.id }}/pregunta/{{ r.id }}/asesor">Preguntar al asesor IA</a></p>
+{% endif %}
 {% if not is_admin_view %}
 <details class="report">
 <summary>Reportar un problema</summary>

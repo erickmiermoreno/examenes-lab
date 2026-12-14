@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin">← Administrador</a></p>
+<h1>Asesor IA</h1>
+<p>Estado: {% if asesor_configurado %}<span class="badge ok">Conectado</span> modelo <code>{{ modelo }}</code> (clave en el entorno del servidor, no se muestra).
+{% else %}<span class="badge">En preparación</span> falta configurar <code>ASESOR_IA_API_KEY</code> y <code>ASESOR_IA_MODELO</code> en <code>/etc/amat/examenes.env</code> y reiniciar el servicio. Mientras tanto el alumno ve la pantalla completa con el aviso honesto y no se inventa ninguna respuesta.{% endif %}</p>
+<p class="muted">El asesor solo aparece en resultados, tras entregar, por pregunta. Recibe el enunciado, las opciones, la clave, la solución (corta y explicada si hay) y la respuesta del alumno, más las reglas de abajo. Las conversaciones quedan registradas para tu revisión.</p>
+
+<h2>Reglas y notación</h2>
+<div class="card">
+<form method="post" action="/admin/asesor">
+<label>Texto que se le da al modelo como instrucción principal
+<textarea name="reglas" rows="10" maxlength="8000" required>{{ reglas }}</textarea></label>
+<button>Guardar reglas</button>
+</form>
+</div>
+
+<h2>Conversaciones recientes</h2>
+<div class="card">
+{% if conversaciones %}
+<table><tr><th>Última actividad</th><th>Alumno</th><th>Pregunta</th><th>Mensajes</th><th></th></tr>
+{% for c in conversaciones %}
+<tr><td>{{ c.updated_at|fecha_hora }}</td>
+<td>{{ c.user.name }}{% if c.user.email %} ({{ c.user.email }}){% endif %}</td>
+<td>{{ c.attempt_question.snap_title if c.attempt_question else '—' }}</td>
+<td>{{ c.mensajes|length }}</td>
+<td><a href="/admin/asesor/{{ c.id }}">Revisar</a></td></tr>
+{% endfor %}</table>
+{% else %}<p class="muted">Todavía no hay conversaciones con el asesor.</p>{% endif %}
+</div>
+{% endblock %}

@@ -86,6 +86,30 @@ Auditoría previa: `~/workspace/proactivity/auditoria-simulador-soa.md`
   error** por pregunta; el admin los ve en `/admin/reportes`
   (pendientes primero, enlace a editar, «Marcar atendido»).
   Historial propio; nadie ve intentos ajenos (404), salvo el admin.
+- **Acompañamiento (2026-12-14)**: por pregunta, traducción al español
+  (`traduccion_enunciado`, `traduccion_opcion_a..e`), 3 hints en orden
+  (`hint_1..3`) y solución extendida (`solucion_extendida`), todo
+  opcional (NULL = sin cargar; el CSV de 12 columnas no los lleva, se
+  cargan por el formulario admin o por script SQL) y con snapshot en
+  `attempt_questions` (`snap_*`). Traducción («Traducir al español»,
+  inglés primero) e hints («Pedir hint», uno por uno sin saltar, uso
+  registrado en `hint_usos`) SOLO en modo práctica: el modo
+  examen/simulacro va limpio. La solución extendida («Ver solución
+  explicada») y el asesor IA van en resultados, tras entregar, en
+  ambos modos. Todo pasa por el interruptor `users.acompanamiento`
+  (default True, hoy para todos; panel → alumno para apagarlo: es la
+  palanca para restringirlo a paga después; admin/dueño siempre lo
+  tienen). Ver `tiene_acompanamiento()` en `app.py`.
+- **Asesor IA**: chat por pregunta ya entregada
+  (`/intento/<id>/pregunta/<aq>/asesor`) con contexto (enunciado,
+  opciones, clave, solución corta/extendida, respuesta del alumno) y
+  reglas/notación editables en `/admin/asesor` (setting
+  `asesor_ia_reglas`); conversaciones en `asesor_conversaciones` /
+  `asesor_mensajes`, revisables en el panel. Llama a un endpoint
+  compatible con OpenAI solo si el entorno trae `ASESOR_IA_API_KEY` y
+  `ASESOR_IA_MODELO` (`ASESOR_IA_URL` opcional); sin eso la UI dice
+  «asesor en preparación» y no inventa respuestas. Máx. 30 preguntas
+  del alumno por conversación.
 - **Estadística por reactivo** en lista y detalle admin: veces que
   salió en intentos entregados y % de acierto («—» sin datos).
 - **KaTeX**: fórmulas en LaTeX entre `$...$` o `$$...$$` (también
@@ -177,7 +201,9 @@ está `migracion.sql`).
 Variables de entorno (ver `.env.example`; nunca en git): `DATABASE_URL`,
 `SECRET_KEY` (la misma del portal y las demás apps de lab.amat.mx),
 `SESSION_COOKIE_DOMAIN=.lab.amat.mx`, `SESSION_COOKIE_SECURE=true`,
-`ADMIN_EMAIL`, `INTERNAL_DELETE_TOKEN` (el mismo del portal, para
+`ADMIN_EMAIL`, `ASESOR_IA_API_KEY` / `ASESOR_IA_MODELO` / `ASESOR_IA_URL` (opcionales,
+asesor IA; sin ellas queda «en preparación»), `INTERNAL_DELETE_TOKEN`
+(el mismo del portal, para
 `/internal/cuenta/*`), `PORT` (opcional, default 5000 en local).
 
 ## Pruebas

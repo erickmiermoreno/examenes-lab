@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/admin/asesor">← Asesor IA</a></p>
+<h1>Conversación con el asesor IA</h1>
+<p class="muted">Alumno: {{ conversacion.user.name }}{% if conversacion.user.email %} ({{ conversacion.user.email }}){% endif %}
+· Inicio: {{ conversacion.created_at|fecha_hora }} · Última actividad: {{ conversacion.updated_at|fecha_hora }} (hora de México)
+{% if attempt %} · <a href="/admin/intentos/{{ attempt.id }}">Resultados del intento</a>{% endif %}</p>
+
+{% if row %}
+<div class="card">
+<p class="muted" style="margin-top:0">{{ row.snap_module }} · {{ row.snap_chapter }} · {{ row.snap_topic }}</p>
+<h3 style="margin:4px 0">{{ row.snap_title }}</h3>
+<div class="richtext">{{ row.snap_stem|parrafos }}</div>
+{% for letter, text in row.options() %}
+<p class="option {% if letter == row.snap_answer_key %}correct{% elif letter == row.selected_answer %}incorrect{% endif %}">
+<strong>{{ letter }}.</strong> <span class="richtext">{{ text|parrafos }}</span>
+{% if letter == row.snap_answer_key %} <span class="badge ok">clave</span>{% endif %}
+{% if letter == row.selected_answer %} <span class="badge">respuesta del alumno</span>{% endif %}
+</p>
+{% endfor %}
+<h4>Solución</h4>
+<div class="richtext">{{ row.snap_solution|parrafos }}</div>
+{% if row.snap_solucion_extendida %}
+<h4>Solución explicada</h4>
+<div class="richtext">{{ row.snap_solucion_extendida|parrafos }}</div>
+{% endif %}
+</div>
+{% endif %}
+
+<h2>Mensajes</h2>
+{% for m in conversacion.mensajes %}
+<div class="chat-msg {{ m.rol }}">
+<p class="muted" style="margin-top:0">{% if m.rol == 'alumno' %}{{ conversacion.user.name }}{% else %}Asesor IA{% endif %} · {{ m.created_at|fecha_hora }}</p>
+<div class="richtext">{{ m.contenido|parrafos }}</div>
+</div>
+{% else %}
+<p class="muted">Sin mensajes.</p>
+{% endfor %}
+{% endblock %}

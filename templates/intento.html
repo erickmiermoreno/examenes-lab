@@ -54,6 +54,32 @@ Desmarcar la respuesta (dejar en blanco)
   {% if current.flagged %}checked{% endif %}>
 Marcar para revisar (flag)</label>
 
+{% if acompanamiento and current.tiene_traduccion %}
+<details class="acompanamiento">
+<summary>Traducir al español</summary>
+<div class="acompanamiento-box">
+<p class="muted" style="margin-top:0">Traducción de apoyo. El enunciado que vale es el de arriba, en inglés.</p>
+<div class="richtext">{{ current.snap_traduccion_enunciado|parrafos }}</div>
+{% for letter, text in current.traduccion_options() %}{% if text %}
+<p class="option"><strong>{{ letter }}.</strong> <span class="richtext">{{ text|parrafos }}</span></p>
+{% endif %}{% endfor %}
+</div>
+</details>
+{% endif %}
+
+{% if acompanamiento and current.hints() %}
+<div>
+{% for nivel, texto in hints_abiertos %}
+<div class="hint-box"><strong>Hint {{ nivel }} de {{ current.hints()|length }}.</strong>
+<div class="richtext">{{ texto|parrafos }}</div></div>
+{% endfor %}
+{% if hints_abiertos|length < current.hints()|length %}
+<button type="submit" name="accion" value="hint" class="secondary">Pedir hint ({{ hints_abiertos|length + 1 }} de {{ current.hints()|length }})</button>
+<p class="muted">Los hints se abren en orden, uno por uno, y queda registrado cuáles pediste.</p>
+{% endif %}
+</div>
+{% endif %}
+
 {% include "_tablas_visor.html" %}
 
 <div class="nav-row">

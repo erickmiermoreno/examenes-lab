@@ -25,6 +25,27 @@
 <h3>Solución</h3>
 <div class="richtext">{{ question.solution|parrafos }}</div>
 {% if 'solucion' in question.image_slots() %}<img class="qimg" src="/pregunta/{{ question.id }}/imagen/solucion" alt="Imagen de la solución">{% endif %}
+{% if question.tiene_traduccion %}
+<h3>Traducción al español (solo práctica)</h3>
+<div class="richtext">{{ question.traduccion_enunciado|parrafos }}</div>
+{% for letter, text in question.traduccion_options() %}{% if text %}
+<p class="option"><strong>{{ letter }}.</strong> <span class="richtext">{{ text|parrafos }}</span></p>
+{% endif %}{% endfor %}
+{% endif %}
+{% if question.hints() %}
+<h3>Hints (solo práctica, en orden)</h3>
+{% for nivel, texto in question.hints() %}
+<div class="hint-box"><strong>Hint {{ nivel }} de {{ question.hints()|length }}.</strong>
+<div class="richtext">{{ texto|parrafos }}</div></div>
+{% endfor %}
+{% endif %}
+{% if question.solucion_extendida %}
+<h3>Solución explicada (resultados)</h3>
+<div class="richtext">{{ question.solucion_extendida|parrafos }}</div>
+{% endif %}
+{% if not question.tiene_traduccion and not question.hints() and not question.solucion_extendida %}
+<p class="muted">Sin acompañamiento cargado todavía (traducción, hints, solución explicada).</p>
+{% endif %}
 </div>
 
 <div class="nav-row">
