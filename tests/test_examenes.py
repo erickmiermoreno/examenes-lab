@@ -1835,3 +1835,29 @@ def test_materia_practica_primero_desplegables_minutos_condicional():
     assert 'id="minutos-input"' in html and "disabled" in html
     assert "tiempoSelect.value === 'cuenta'" in html
     assert "minutosInput.disabled = !limitado" in html
+
+
+def test_anuncio_gratis_presente_y_caduca():
+    from datetime import date
+    # Vigencia: activo hasta el 31 ene 2027, apagado al día siguiente
+    assert appmod.anuncio_gratis_activo(date(2026, 12, 15)) is True
+    assert appmod.anuncio_gratis_activo(date(2027, 1, 31)) is True
+    assert appmod.anuncio_gratis_activo(date(2027, 2, 1)) is False
+    texto = "Prácticas gratuitas hasta el 31 de enero de 2027"
+    cuerpo = ("Aprovecha el banco completo con traducción, hints y "
+              "soluciones explicadas sin costo durante el lanzamiento. "
+              "Después, el acompañamiento completo será parte del "
+              "paquete de paga.")
+    # Portada pública
+    c = fresh_client()
+    html = c.get("/").data.decode()
+    assert texto in html and cuerpo in html
+    # Mis exámenes y página de materia
+    c, uid = student_client()
+    ids = make_catalog()
+    make_questions(2, ids)
+    html = c.get("/mis-examenes").data.decode()
+    assert texto in html and cuerpo in html
+    html = c.get(f"/materia/{ids['materia']}").data.decode()
+    assert texto in html and cuerpo in html
+    assert html.index(texto) < html.index("<h2>Modo práctica</h2>")

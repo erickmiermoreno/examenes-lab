@@ -95,7 +95,7 @@ import os
 import re
 import secrets
 import unicodedata
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from random import SystemRandom
 from zoneinfo import ZoneInfo
@@ -938,10 +938,21 @@ def owner_required(fn):
     return wrapper
 
 
+ANUNCIO_GRATIS_HASTA = date(2027, 1, 31)
+
+
+def anuncio_gratis_activo(hoy=None):
+    """Anuncio de lanzamiento: visible hasta el 31 de enero de 2027
+    (hora de México) y desaparece solo al día siguiente."""
+    hoy = hoy or datetime.now(CDMX).date()
+    return hoy <= ANUNCIO_GRATIS_HASTA
+
+
 @app.context_processor
 def inject_current_user():
     """El usuario actual para las plantillas, leído de la base de datos."""
-    return {"me": current_user()}
+    return {"me": current_user(),
+            "anuncio_gratis_activo": anuncio_gratis_activo()}
 
 
 @app.template_filter("fecha")
