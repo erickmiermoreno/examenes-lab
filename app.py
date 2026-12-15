@@ -321,6 +321,10 @@ class UserMateria(Base):
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     materia_id = Column(Integer, ForeignKey("materias.id"), nullable=False)
+    # True = habilitada a mano; False = apagada a mano por admin (se
+    # respeta aunque la materia esté abierta por default, p. ej.
+    # Exam P en lanzamiento). Sin fila = sin decisión manual.
+    acceso = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -1051,22 +1055,44 @@ def normalize_status(value):
 
 
 def user_materia_ids(s, user_id):
+    """Materias habilitadas a mano (acceso True)."""
     return {row.materia_id for row in s.query(UserMateria).filter(
-        UserMateria.user_id == user_id).all()}
+        UserMateria.user_id == user_id,
+        UserMateria.acceso.is_(True)).all()}
+
+
+def materia_abierta_por_default(materia, hoy=None):
+    """Lanzamiento gratuito: Exam P habilitada para todo alumno hasta
+    el 31 de enero de 2027 (hora de México). FM y SRM no. Después de
+    esa fecha vuelve a requerir habilitación manual."""
+    if materia is None or not (materia.nombre or "").startswith("Exam P"):
+        return False
+    return anuncio_gratis_activo(hoy)
 
 
 def can_access_materia(s, user, materia):
-    """Admin/dueño: todas. Alumno: solo las habilitadas y activas."""
+    """Admin/dueño: todas. Alumno: habilitada a mano, o abierta por
+    default en lanzamiento salvo apagado manual del admin."""
     if user is None or materia is None:
         return False
     if user.is_admin_effective:
         return True
     if not materia.activa:
         return False
-    return s.query(UserMateria).filter(
+    row = s.query(UserMateria).filter(
         UserMateria.user_id == user.id,
-        UserMateria.materia_id == materia.id).first() is not None
+        UserMateria.materia_id == materia.id).first()
+    if row is not None:
+        return bool(row.acceso)
+    return materia_abierta_por_default(materia)
 
+
+def materias_efectivas_ids(s, user, materias):
+    """Ids con acceso efectivo para el panel; para admin/dueño, solo
+    las manuales (su acceso total no se convierte en filas)."""
+    if user.is_admin_effective:
+        return user_materia_ids(s, user.id)
+    return {m.id for m in materias if can_access_materia(s, user, m)}
 
 def default_materia(s):
     """Materia por defecto para las rutas viejas de compatibilidad:
@@ -3477,9 +3503,11 @@ def admin_alumnos():
                       if a.score_percent is not None]
             rows.append({
                 "user": user,
-                "materias": (s.query(Materia).join(UserMateria)
-                             .filter(UserMateria.user_id == user.id)
-                             .order_by(Materia.sort, Materia.id).all()),
+                "materias": [m for m in s.query(Materia).filter(
+                                 Materia.activa.is_(True))
+                             .order_by(Materia.sort, Materia.id).all()
+                             if m.id in materias_efectivas_ids(
+                                 s, user, s.query(Materia).all())],
                 "intentos": len(attempts),
                 "promedio": (round(sum(scores) / len(scores), 1)
                              if scores else None),
@@ -3503,18 +3531,34 @@ def admin_alumno_detail(user_id):
         if request.method == "POST":
             chosen = {int(m) for m in request.form.getlist("materia_ids")
                       if m.isdigit()}
-            current = user_materia_ids(s, user.id)
+            # Contra acceso efectivo (incluye Exam P por default en
+            # lanzamiento): guardar sin cambios no crea habilitación
+            # manual permanente; desmarcar Exam P la apaga a mano.
+            current = materias_efectivas_ids(s, user, materias)
             added = [m for m in materias
                      if m.id in chosen and m.id not in current]
             removed = [m for m in materias
                        if m.id in current and m.id not in chosen]
             for materia in added:
-                s.add(UserMateria(user_id=user.id, materia_id=materia.id))
-            if removed:
-                s.query(UserMateria).filter(
+                row = s.query(UserMateria).filter(
                     UserMateria.user_id == user.id,
-                    UserMateria.materia_id.in_([m.id for m in removed])
-                ).delete(synchronize_session=False)
+                    UserMateria.materia_id == materia.id).first()
+                if row is None:
+                    s.add(UserMateria(user_id=user.id,
+                                      materia_id=materia.id, acceso=True))
+                else:
+                    row.acceso = True
+            # Apagar a mano deja fila acceso=False: se respeta aunque
+            # la materia esté abierta por default (Exam P lanzamiento).
+            for materia in removed:
+                row = s.query(UserMateria).filter(
+                    UserMateria.user_id == user.id,
+                    UserMateria.materia_id == materia.id).first()
+                if row is None:
+                    s.add(UserMateria(user_id=user.id,
+                                      materia_id=materia.id, acceso=False))
+                else:
+                    row.acceso = False
             if added or removed:
                 detail = f"Acceso a materias de {user.name}:"
                 if added:
@@ -3536,7 +3580,8 @@ def admin_alumno_detail(user_id):
                               QuestionReport.id.desc()).all())
         return render_template(
             "admin_alumno_detalle.html", user=user, materias=materias,
-            habilitadas=user_materia_ids(s, user.id), attempts=attempts,
+            habilitadas=materias_efectivas_ids(s, user, materias),
+            attempts=attempts,
             reportes=reportes)
     finally:
         s.close()

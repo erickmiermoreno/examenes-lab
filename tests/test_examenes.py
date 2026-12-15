@@ -992,7 +992,7 @@ def test_materia_sin_acceso_apagada_y_url_bloqueada():
     # Segunda materia sin habilitar (con su propio módulo M1: código
     # repetido entre materias es válido):
     s = Session()
-    otra = Materia(nombre="Exam P (SOA)", descripcion="Probabilidad",
+    otra = Materia(nombre="Exam SRM (SOA)", descripcion="Probabilidad",
                    activa=True, exam_preguntas=30, exam_minutos=180, sort=2)
     s.add(otra)
     s.flush()
@@ -1001,13 +1001,13 @@ def test_materia_sin_acceso_apagada_y_url_bloqueada():
     otra_id = otra.id
     s.close()
     html = c.get("/mis-examenes").get_data(as_text=True)
-    assert "Exam P (SOA)" in html  # se ve…
+    assert "Exam SRM (SOA)" in html  # se ve…
     # Apagada: beneficio + botón de desbloqueo con la materia prellenada:
     assert "Esta materia se desbloquea al inscribirte. Escríbenos y te " \
         "contamos cómo entrar." in html
     assert "Pide tu desbloqueo" in html
     assert "wa.me/525555440751?text=" in html
-    assert "desbloquear%20Exam%20P%20%28SOA%29%20en%20Pr%C3%A1cticas" in html
+    assert "desbloquear%20Exam%20SRM%20%28SOA%29%20en%20Pr%C3%A1cticas" in html
     assert "info@amat.mx" in html
     assert "Sin acceso — Pregunta cómo desbloquearla" not in html
     assert f"/materia/{otra_id}" not in html  # sin enlace
@@ -1861,3 +1861,44 @@ def test_anuncio_gratis_presente_y_caduca():
     html = c.get(f"/materia/{ids['materia']}").data.decode()
     assert texto in html and cuerpo in html
     assert html.index(texto) < html.index("<h2>Modo práctica</h2>")
+
+
+def test_exam_p_default_hasta_31_ene_fm_srm_apagadas():
+    from datetime import date
+    c, uid = student_client()
+    ids_p = make_catalog(nombre="Exam P (SOA)", habilitar=False)
+    ids_fm = make_catalog(nombre="Exam FM (SOA)", habilitar=False)
+    ids_srm = make_catalog(nombre="Exam SRM (SOA)", habilitar=False)
+    # Alumno sin filas manuales: P sí, FM/SRM no.
+    assert c.get(f"/materia/{ids_p['materia']}").status_code == 200
+    assert c.get(f"/materia/{ids_fm['materia']}").status_code == 403
+    assert c.get(f"/materia/{ids_srm['materia']}").status_code == 403
+    html = c.get("/mis-examenes").get_data(as_text=True)
+    assert f"/materia/{ids_p['materia']}" in html
+    assert f"/materia/{ids_fm['materia']}" not in html
+    # Fecha posterior: ya no abierta por default.
+    s = Session()
+    materia_p = s.get(Materia, ids_p["materia"])
+    assert appmod.materia_abierta_por_default(materia_p, date(2027, 1, 31))
+    assert not appmod.materia_abierta_por_default(
+        materia_p, date(2027, 2, 1))
+    s.close()
+
+
+def test_exam_p_apagado_manual_respetado_y_reencendido():
+    c, uid = student_client()
+    ids_p = make_catalog(nombre="Exam P (SOA)", habilitar=False)
+    assert c.get(f"/materia/{ids_p['materia']}").status_code == 200
+    make_user(email="admin@prueba.mx", name="Admin", is_admin=True)
+    ca = appmod.app.test_client()
+    login_local(ca, "admin@prueba.mx")
+    # Admin desmarca Exam P (venía marcada por default): apagado manual.
+    ca.post(f"/admin/alumnos/{uid}", data={"materia_ids": []})
+    assert c.get(f"/materia/{ids_p['materia']}").status_code == 403
+    # Guardar de nuevo sin marcar no lo reenciende.
+    ca.post(f"/admin/alumnos/{uid}", data={"materia_ids": []})
+    assert c.get(f"/materia/{ids_p['materia']}").status_code == 403
+    # Admin la vuelve a marcar: entra.
+    ca.post(f"/admin/alumnos/{uid}",
+            data={"materia_ids": [str(ids_p["materia"])]})
+    assert c.get(f"/materia/{ids_p['materia']}").status_code == 200
