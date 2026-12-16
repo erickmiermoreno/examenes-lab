@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Exámenes — Campus AMAT{% endblock %}</title>
+<title>{% block title %}Prácticas de exámenes — Campus AMAT{% endblock %}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
@@ -76,7 +76,7 @@ img.qimg{max-width:100%;height:auto;border:1px solid #E5E5E8;border-radius:9px;m
 @media(max-width:640px){.grid{grid-template-columns:1fr}}
 </style></head><body>
 <header class="site-header">
-<a class="brand" href="/"><span class="brand-name">AMAT</span><span class="brand-app">Exámenes</span></a>
+<a class="brand" href="/"><span class="brand-name">AMAT</span><span class="brand-app">Prácticas de exámenes</span></a>
 <nav class="site-nav"><a href="https://lab.amat.mx">← Campus AMAT</a>
 {% if session.get('user_id') %}<a href="/mis-examenes">Mis exámenes</a><a href="/historial">Historial</a>{% if me and me.is_admin_effective %}<a href="/admin">Administrador</a>{% endif %}<a href="/salir">Salir</a>{% else %}<a href="https://lab.amat.mx/login">Iniciar sesión</a>{% endif %}
 </nav>

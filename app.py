@@ -3800,7 +3800,7 @@ def admin_make_admin(user_id):
                            f"Hizo administrador a {user.name}"
                            + (f" ({user.email})" if user.email else "") + ".")
             s.commit()
-            flash(f"{user.name} ahora es administrador de Exámenes.", "ok")
+            flash(f"{user.name} ahora es administrador de Prácticas de exámenes.", "ok")
     finally:
         s.close()
     return redirect(url_for("admin"))

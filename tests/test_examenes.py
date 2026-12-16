@@ -232,7 +232,7 @@ def test_guardia_apagado_403_y_rutas_necesarias():
     assert c.get("/mis-examenes").status_code == 403
     assert c.get("/").status_code == 403
     sin_html = c.get("/mis-examenes").get_data(as_text=True)
-    assert "Sin acceso a Exámenes" in sin_html
+    assert "Sin acceso a Prácticas de exámenes" in sin_html
     assert "Pide tu desbloqueo" in sin_html
     # Con sesión: nombre (User.name) + origen, decodificado exacto.
     assert whatsapp_texts(sin_html) == [
@@ -310,7 +310,7 @@ def test_login_respaldo_y_registro_redirect():
     html = r.get_data(as_text=True)
     assert "Entrar desde Campus AMAT" in html
     assert "Entra desde Campus AMAT con tu cuenta de siempre." in html
-    assert "<title>Exámenes — Campus AMAT</title>" in html
+    assert "<title>Prácticas de exámenes — Campus AMAT</title>" in html
     assert "← Campus AMAT" in html
     assert "Campus AMAT · lab.amat.mx" in html
     assert "Laboratorio" not in html and "laboratorio" not in html
