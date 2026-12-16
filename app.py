@@ -1168,6 +1168,17 @@ def materias_efectivas_ids(s, user, materias):
 WHATSAPP_AMAT = "55 5544 0751"
 
 
+def _registrar_correo_portal(to_email, subject, ok, provider_id=None):
+    """Reporta solo metadatos al buzón dueño del portal."""
+    try:
+        base = (os.environ.get("PORTAL_INTERNAL_URL") or "http://127.0.0.1:8001").rstrip("/")
+        data = json.dumps({"app_key": "examenes", "recipient": str(to_email or "")[:255], "subject": str(subject or "")[:255], "ok": bool(ok), "provider_id": provider_id}).encode("utf-8")
+        req = urllib.request.Request(base + "/internal/correos/registrar", data=data, headers={"Content-Type": "application/json", "X-Internal-Token": os.environ.get("INTERNAL_DELETE_TOKEN") or ""}, method="POST")
+        urllib.request.urlopen(req, timeout=2).read()
+    except Exception:
+        pass
+
+
 def _enviar_resend(to_email, subject, html_body, text_body):
     """Envía vía Resend. True/False, nunca lanza ni registra la clave.
     Sin RESEND_API_KEY no envía (fail-safe: la habilitación sigue igual)."""
@@ -1193,8 +1204,16 @@ def _enviar_resend(to_email, subject, html_body, text_body):
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
-            return 200 <= resp.status < 300
+            ok = 200 <= resp.status < 300
+            provider_id = None
+            try:
+                provider_id = json.loads(resp.read().decode("utf-8")).get("id")
+            except Exception:
+                pass
+            _registrar_correo_portal(to_email, subject, ok, provider_id)
+            return ok
     except Exception:
+        _registrar_correo_portal(to_email, subject, False)
         return False
 
 
