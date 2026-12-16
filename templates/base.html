@@ -78,7 +78,7 @@ img.qimg{max-width:100%;height:auto;border:1px solid #E5E5E8;border-radius:9px;m
 <header class="site-header">
 <a class="brand" href="/"><span class="brand-name">AMAT</span><span class="brand-app">Prácticas de exámenes</span></a>
 <nav class="site-nav"><a href="https://lab.amat.mx">← Campus AMAT</a>
-{% if session.get('user_id') %}<a href="/mis-examenes">Mis exámenes</a><a href="/historial">Historial</a>{% if me and me.is_admin_effective %}<a href="/admin">Administrador</a>{% endif %}<a href="/salir">Salir</a>{% else %}<a href="https://lab.amat.mx/login">Iniciar sesión</a>{% endif %}
+{% if session.get('user_id') %}<a href="/mis-examenes">Materias</a><a href="/historial">Historial</a>{% if me and me.is_admin_effective %}<a href="/admin">Administrador</a>{% endif %}<a href="/salir">Salir</a>{% else %}<a href="https://lab.amat.mx/login">Iniciar sesión</a>{% endif %}
 </nav>
 </header>
 {% with msgs=get_flashed_messages(with_categories=true) %}{% for cat,msg in msgs %}<div class="flash {{cat}}">{{msg}}</div>{% endfor %}{% endwith %}
