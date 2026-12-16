@@ -17,8 +17,12 @@ intentos/movimientos), endpoints internos y escape HTML + KaTeX.
 """
 import io
 import os
+import re
 import sys
 from datetime import timedelta
+from urllib.parse import parse_qs, urlparse
+
+from flask import render_template
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["DATABASE_URL"] = "sqlite:////tmp/examenes-tests.db"
@@ -34,6 +38,19 @@ from app import (  # noqa: E402
 )
 
 OWNER_EMAIL = appmod.app.config["ADMIN_EMAIL"]
+
+
+def whatsapp_url_text(url):
+    """Texto prellenado de un enlace wa.me, ya decodificado."""
+    return parse_qs(urlparse(url).query)["text"][0]
+
+
+def whatsapp_texts(html):
+    """Textos prellenados de todos los botones WhatsApp AMAT del HTML,
+    ya decodificados, en orden de aparición."""
+    urls = re.findall(
+        r'href="(https://wa\.me/525555440751\?text=[^"]+)"', html)
+    return [whatsapp_url_text(url) for url in urls]
 
 
 def fresh_client():
@@ -217,7 +234,11 @@ def test_guardia_apagado_403_y_rutas_necesarias():
     sin_html = c.get("/mis-examenes").get_data(as_text=True)
     assert "Sin acceso a Exámenes" in sin_html
     assert "Pide tu desbloqueo" in sin_html
-    assert "wa.me/525555440751?text=" in sin_html
+    # Con sesión: nombre (User.name) + origen, decodificado exacto.
+    assert whatsapp_texts(sin_html) == [
+        "Hola, soy Ana Prueba. Quiero desbloquear Prácticas de "
+        "exámenes en el Laboratorio AMAT. Te escribo desde "
+        "lab.amat.mx."]
     assert "info@amat.mx" in sin_html
     assert "Pregunta al administrador" not in sin_html
     # Rutas necesarias exentas:
@@ -252,6 +273,30 @@ def test_guardia_encendido_alumno_entra():
     c = fresh_client()
     set_central_session(c, apps={"examenes": True})
     assert c.get("/mis-examenes").status_code == 200
+
+
+def test_whatsapp_desbloqueo_sin_sesion_sin_soy_con_origen():
+    fresh_client()
+    esperado_sin = ("Hola. Quiero desbloquear Prácticas de exámenes "
+                    "en el Laboratorio AMAT. Te escribo desde "
+                    "lab.amat.mx.")
+    # Plantilla de sin acceso renderizada sin sesión (la ruta con
+    # guardia exige sesión central; sin ella no hay usuario).
+    with appmod.app.test_request_context("/mis-examenes"):
+        html = render_template("sin_acceso.html")
+    assert whatsapp_texts(html) == [esperado_sin]
+    assert "soy" not in esperado_sin
+    # Helper directo, con/sin usuario y con materia, decodificando.
+    assert whatsapp_url_text(appmod.whatsapp_desbloqueo_url()) == esperado_sin
+    assert whatsapp_url_text(
+        appmod.whatsapp_desbloqueo_url(User(name="Ana Prueba"))) == (
+            "Hola, soy Ana Prueba. Quiero desbloquear Prácticas de "
+            "exámenes en el Laboratorio AMAT. Te escribo desde "
+            "lab.amat.mx.")
+    assert whatsapp_url_text(appmod.whatsapp_desbloqueo_url(
+        None, "Exam SRM (SOA)")) == (
+            "Hola. Quiero desbloquear Exam SRM (SOA) en Prácticas de "
+            "exámenes. Te escribo desde lab.amat.mx.")
 
 
 def test_login_respaldo_y_registro_redirect():
@@ -1008,6 +1053,10 @@ def test_materia_sin_acceso_apagada_y_url_bloqueada():
     assert "Pide tu desbloqueo" in html
     assert "wa.me/525555440751?text=" in html
     assert "desbloquear%20Exam%20SRM%20%28SOA%29%20en%20Pr%C3%A1cticas" in html
+    # Materia apagada con sesión: nombre + materia + origen, exacto.
+    assert whatsapp_texts(html) == [
+        "Hola, soy Ana Prueba. Quiero desbloquear Exam SRM (SOA) en "
+        "Prácticas de exámenes. Te escribo desde lab.amat.mx."]
     assert "info@amat.mx" in html
     assert "Sin acceso — Pregunta cómo desbloquearla" not in html
     assert f"/materia/{otra_id}" not in html  # sin enlace

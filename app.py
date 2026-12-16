@@ -90,6 +90,7 @@ import csv
 import io
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 import os
 import re
@@ -952,11 +953,37 @@ def anuncio_gratis_activo(hoy=None):
     return hoy <= ANUNCIO_GRATIS_HASTA
 
 
+WHATSAPP_AMAT_NUMBER = "525555440751"
+
+
+def whatsapp_desbloqueo_url(user=None, materia_nombre=None):
+    """Enlace wa.me de AMAT para pedir un desbloqueo: de la app
+    (Prácticas de exámenes) o de una materia apagada, con el nombre de
+    la sesión (User.name) si hay usuario y siempre con el origen
+    (lab.amat.mx). Sin sesión no lleva «soy»."""
+    name = (getattr(user, "name", "") or "").strip() if user else ""
+    saludo = f"Hola, soy {name}." if name else "Hola."
+    if materia_nombre:
+        objetivo = f"{materia_nombre} en Prácticas de exámenes"
+    else:
+        objetivo = "Prácticas de exámenes en el Laboratorio AMAT"
+    texto = (f"{saludo} Quiero desbloquear {objetivo}. "
+             "Te escribo desde lab.amat.mx.")
+    return (f"https://wa.me/{WHATSAPP_AMAT_NUMBER}?text="
+            + urllib.parse.quote(texto, safe=""))
+
+
 @app.context_processor
 def inject_current_user():
-    """El usuario actual para las plantillas, leído de la base de datos."""
-    return {"me": current_user(),
-            "anuncio_gratis_activo": anuncio_gratis_activo()}
+    """El usuario actual para las plantillas, leído de la base de datos,
+    y el enlace de WhatsApp de desbloqueo ya con su nombre (o sin
+    nombre si no hay sesión); acepta el nombre de una materia apagada."""
+    me = current_user()
+    return {"me": me,
+            "anuncio_gratis_activo": anuncio_gratis_activo(),
+            "whatsapp_desbloqueo_url":
+                lambda materia_nombre=None:
+                    whatsapp_desbloqueo_url(me, materia_nombre)}
 
 
 @app.template_filter("fecha")
