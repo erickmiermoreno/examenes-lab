@@ -23,8 +23,7 @@ a{color:#D93A3C}.flash{padding:10px;border-radius:9px;margin:10px 0}
 .flash.ok{background:#E6F4EA;color:#1E7B34}.flash.error{background:#FDECEC;color:#D93A3C}.flash.warn{background:#FDF3D0;color:#92400E}
 table{width:100%;border-collapse:collapse;font-size:.92em}th,td{padding:8px 6px;border-bottom:1px solid #E5E5E8;text-align:left;vertical-align:top}td button{padding:8px 10px;margin-top:0;white-space:nowrap}td input{padding:8px}
 .site-header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;background:#FFFFFF;border-bottom:3px solid #F45355;margin:-24px -24px 20px;padding:14px 24px}
-.brand{display:flex;align-items:baseline;gap:10px;text-decoration:none}
-.brand-name{font-size:1.4em;font-weight:800;letter-spacing:.02em;color:#1A1A1A}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none}
 .brand-app{font-size:1.1em;font-weight:800;color:#F45355}
 .site-nav{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 .site-nav a{color:#1A1A1A;text-decoration:none;font-weight:600}
@@ -76,7 +75,7 @@ img.qimg{max-width:100%;height:auto;border:1px solid #E5E5E8;border-radius:9px;m
 @media(max-width:640px){.grid{grid-template-columns:1fr}}
 </style></head><body>
 <header class="site-header">
-<a class="brand" href="/"><span class="brand-name">AMAT</span><span class="brand-app">Prácticas de exámenes</span></a>
+<a class="brand" href="/">{% include "_logo_amat.html" %}<span class="brand-app">Prácticas de exámenes</span></a>
 <nav class="site-nav"><a href="https://lab.amat.mx">← Campus AMAT</a>
 {% if session.get('user_id') %}<a href="/mis-examenes">Materias</a><a href="/historial">Historial</a>{% if me and me.is_admin_effective %}<a href="/admin">Administrador</a>{% endif %}<a href="/salir">Salir</a>{% else %}<a href="https://lab.amat.mx/login">Iniciar sesión</a>{% endif %}
 </nav>
