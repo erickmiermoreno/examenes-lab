@@ -675,6 +675,10 @@ class QuestionReport(Base):
     snap_title = Column(String(300), nullable=False, default="")
     comentario = Column(Text, nullable=False, default="")
     estado = Column(String(20), default="pendiente", nullable=False)
+    # Aviso a Erick de reporte nuevo (una vez, solo al crear el
+    # reporte; los anteriores a esta columna quedan marcados en la
+    # migración para no avisar retroactivo).
+    aviso_email_sent_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -758,7 +762,23 @@ def _migrate():
     tablas existentes). Idempotente y a prueba de la carrera entre los
     2 workers de gunicorn."""
     insp = sa_inspect(engine)
-    if "user_materias" not in insp.get_table_names():
+    tablas = insp.get_table_names()
+    if "question_reports" in tablas:
+        cols_rep = {c["name"]
+                    for c in insp.get_columns("question_reports")}
+        if "aviso_email_sent_at" not in cols_rep:
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(
+                        "ALTER TABLE question_reports ADD COLUMN "
+                        "aviso_email_sent_at TIMESTAMP WITH TIME ZONE"))
+                    conn.execute(text(
+                        "UPDATE question_reports SET "
+                        "aviso_email_sent_at = created_at "
+                        "WHERE aviso_email_sent_at IS NULL"))
+            except Exception:
+                pass
+    if "user_materias" not in tablas:
         return
     cols = {c["name"] for c in insp.get_columns("user_materias")}
     if "acceso_email_sent_at" not in cols:
@@ -1266,6 +1286,102 @@ def enviar_correo_materia_habilitada(s, user, materia, row_id):
                  synchronize_session=False))
         s.commit()
     return ok
+
+
+AVISO_REPORTE_EMAIL = "erick.mier.moreno@gmail.com"
+
+
+def enviar_aviso_reporte_error(s, reporte_id):
+    """Correo 7: aviso a Erick de un reporte de error nuevo. Lleva
+    alumno, materia, clave/título de la pregunta (visible en admin,
+    por eso sí va en el correo a Erick), comentario y enlace admin.
+    Una vez por reporte (reclamo atómico), datos de prueba no,
+    fail-safe: nunca rompe el reporte ya registrado. El registro en
+    el buzón dueño del portal lo hace _enviar_resend con solo
+    metadatos."""
+    try:
+        r = s.get(QuestionReport, reporte_id)
+        if not r or r.aviso_email_sent_at:
+            return False
+        alumno = r.user
+        pregunta = r.question
+        if (alumno is not None and alumno.is_test_data) or (
+                pregunta is not None and pregunta.is_test_data):
+            return False
+        claimed = (s.query(QuestionReport)
+                   .filter(QuestionReport.id == reporte_id,
+                           QuestionReport.aviso_email_sent_at.is_(None))
+                   .update({"aviso_email_sent_at": utcnow()},
+                           synchronize_session=False))
+        s.commit()
+        if not claimed:
+            return False
+        r = s.get(QuestionReport, reporte_id)
+        alumno = r.user
+        pregunta = r.question
+        intento = (r.attempt_question.attempt
+                   if r.attempt_question is not None else None)
+        materia = ""
+        if intento is not None and intento.snap_materia:
+            materia = intento.snap_materia
+        elif pregunta is not None and pregunta.materia is not None:
+            materia = pregunta.materia.nombre
+        materia = materia or "—"
+        clave = (r.snap_title or "").strip() or "—"
+        if pregunta is not None:
+            origen = (pregunta.origen or "").strip().upper()
+            detalle = " ".join(x for x in [
+                origen,
+                str(pregunta.anio_banco) if pregunta.anio_banco else "",
+                (f"núm. origen {pregunta.numero_origen}"
+                 if pregunta.numero_origen else ""),
+            ] if x)
+            if detalle:
+                clave = f"{clave} ({detalle})"
+        nombre_alumno = (alumno.name if alumno else "") or "—"
+        correo_alumno = (alumno.email if alumno else "") or ""
+        alumno_txt = (f"{nombre_alumno} ({correo_alumno})"
+                      if correo_alumno else nombre_alumno)
+        comentario = (r.comentario or "").strip() or "(sin comentario)"
+        base = os.environ.get(
+            "EXAMENES_BASE_URL",
+            "https://examenes.lab.amat.mx").rstrip("/")
+        link = f"{base}/admin/reportes"
+        ok = _enviar_resend(
+            AVISO_REPORTE_EMAIL,
+            f"Reporte de error en una pregunta de {materia}",
+            ("<p>Un alumno reportó un error en una pregunta de "
+             "Prácticas de exámenes.</p>"
+             f"<p>Alumno: {html.escape(alumno_txt)}<br>"
+             f"Materia: {html.escape(materia)}<br>"
+             f"Clave de la pregunta: {html.escape(clave)}</p>"
+             f"<p>Comentario: {html.escape(comentario)}</p>"
+             f'<p>Revísalo aquí: <a href="{link}">Reportes de error'
+             "</a></p><p>Campus AMAT</p>"),
+            ("Un alumno reportó un error en una pregunta de "
+             "Prácticas de exámenes.\n\n"
+             f"Alumno: {alumno_txt}\nMateria: {materia}\n"
+             f"Clave de la pregunta: {clave}\n\n"
+             f"Comentario: {comentario}\n\n"
+             f"Revísalo aquí:\n{link}\n\nCampus AMAT"))
+        if not ok:
+            (s.query(QuestionReport)
+             .filter(QuestionReport.id == reporte_id)
+             .update({"aviso_email_sent_at": None},
+                     synchronize_session=False))
+            s.commit()
+        return ok
+    except Exception:
+        try:
+            s.rollback()
+            (s.query(QuestionReport)
+             .filter(QuestionReport.id == reporte_id)
+             .update({"aviso_email_sent_at": None},
+                     synchronize_session=False))
+            s.commit()
+        except Exception:
+            s.rollback()
+        return False
 
 
 def default_materia(s):
@@ -2689,11 +2805,22 @@ def report_question(attempt_id, aq_id):
             flash("Puedes reportar errores al ver tus resultados.", "warn")
             return redirect(url_for("attempt_view", attempt_id=attempt.id))
         comentario = (request.form.get("comentario") or "").strip()[:2000]
-        s.add(QuestionReport(
-            question_id=row.question_id, attempt_question_id=row.id,
-            user_id=session["user_id"], snap_title=row.snap_title,
-            comentario=comentario, estado="pendiente"))
-        s.commit()
+        # Anti-duplicados: reenviar el mismo reporte (doble clic)
+        # mientras sigue pendiente no crea otro ni reavisa.
+        existente = (s.query(QuestionReport)
+                     .filter(QuestionReport.user_id == session["user_id"],
+                             QuestionReport.attempt_question_id == row.id,
+                             QuestionReport.comentario == comentario,
+                             QuestionReport.estado == "pendiente")
+                     .first())
+        if existente is None:
+            reporte = QuestionReport(
+                question_id=row.question_id, attempt_question_id=row.id,
+                user_id=session["user_id"], snap_title=row.snap_title,
+                comentario=comentario, estado="pendiente")
+            s.add(reporte)
+            s.commit()
+            enviar_aviso_reporte_error(s, reporte.id)
         flash("Gracias: tu reporte quedó registrado y lo revisará un "
               "administrador.", "ok")
         return redirect(url_for("attempt_results", attempt_id=attempt.id))
