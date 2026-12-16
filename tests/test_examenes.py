@@ -237,7 +237,7 @@ def test_guardia_apagado_403_y_rutas_necesarias():
     # Con sesión: nombre (User.name) + origen, decodificado exacto.
     assert whatsapp_texts(sin_html) == [
         "Hola, soy Ana Prueba. Quiero desbloquear Prácticas de "
-        "exámenes en el Laboratorio AMAT. Te escribo desde "
+        "exámenes en Campus AMAT. Te escribo desde "
         "lab.amat.mx."]
     assert "info@amat.mx" in sin_html
     assert "Pregunta al administrador" not in sin_html
@@ -278,7 +278,7 @@ def test_guardia_encendido_alumno_entra():
 def test_whatsapp_desbloqueo_sin_sesion_sin_soy_con_origen():
     fresh_client()
     esperado_sin = ("Hola. Quiero desbloquear Prácticas de exámenes "
-                    "en el Laboratorio AMAT. Te escribo desde "
+                    "en Campus AMAT. Te escribo desde "
                     "lab.amat.mx.")
     # Plantilla de sin acceso renderizada sin sesión (la ruta con
     # guardia exige sesión central; sin ella no hay usuario).
@@ -291,7 +291,7 @@ def test_whatsapp_desbloqueo_sin_sesion_sin_soy_con_origen():
     assert whatsapp_url_text(
         appmod.whatsapp_desbloqueo_url(User(name="Ana Prueba"))) == (
             "Hola, soy Ana Prueba. Quiero desbloquear Prácticas de "
-            "exámenes en el Laboratorio AMAT. Te escribo desde "
+            "exámenes en Campus AMAT. Te escribo desde "
             "lab.amat.mx.")
     assert whatsapp_url_text(appmod.whatsapp_desbloqueo_url(
         None, "Exam SRM (SOA)")) == (
@@ -308,10 +308,14 @@ def test_login_respaldo_y_registro_redirect():
     assert "piloto" not in home
     r = c.get("/login")
     html = r.get_data(as_text=True)
-    assert "Entrar desde el Laboratorio" in html
-    assert "Entra desde el Laboratorio AMAT con tu cuenta de siempre." in html
+    assert "Entrar desde Campus AMAT" in html
+    assert "Entra desde Campus AMAT con tu cuenta de siempre." in html
+    assert "<title>Exámenes — Campus AMAT</title>" in html
+    assert "← Campus AMAT" in html
+    assert "Campus AMAT · lab.amat.mx" in html
+    assert "Laboratorio" not in html and "laboratorio" not in html
     assert "<summary>Acceso directo</summary>" in html
-    assert "Solo si el Laboratorio no responde." in html
+    assert "Solo si Campus AMAT no responde." in html
     assert "cuenta local" not in html
     r = c.get("/registro")
     assert r.status_code == 302

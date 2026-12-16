@@ -966,7 +966,7 @@ def whatsapp_desbloqueo_url(user=None, materia_nombre=None):
     if materia_nombre:
         objetivo = f"{materia_nombre} en Prácticas de exámenes"
     else:
-        objetivo = "Prácticas de exámenes en el Laboratorio AMAT"
+        objetivo = "Prácticas de exámenes en Campus AMAT"
     texto = (f"{saludo} Quiero desbloquear {objetivo}. "
              "Te escribo desde lab.amat.mx.")
     return (f"https://wa.me/{WHATSAPP_AMAT_NUMBER}?text="
