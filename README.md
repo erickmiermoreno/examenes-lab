@@ -110,6 +110,13 @@ Auditoría previa: `~/workspace/proactivity/auditoria-simulador-soa.md`
   `ASESOR_IA_MODELO` (`ASESOR_IA_URL` opcional); sin eso la UI dice
   «asesor en preparación» y no inventa respuestas. Máx. 30 preguntas
   del alumno por conversación.
+- **Correo de materia habilitada (2026-12-16)**: al habilitar a mano
+  una materia a un alumno sin acceso efectivo se le manda una sola
+  vez «Ya puedes practicar [materia] en Campus AMAT» vía Resend
+  (`RESEND_API_KEY`; remitente avisos@envios.amat.mx, respuestas a
+  info@amat.mx, WhatsApp AMAT en la ayuda). Sin clave no se envía y
+  la habilitación sigue igual. Exam P abierta por default en
+  lanzamiento no genera correo retroactivo.
 - **Estadística por reactivo** en lista y detalle admin: veces que
   salió en intentos entregados y % de acierto («—» sin datos).
 - **KaTeX**: fórmulas en LaTeX entre `$...$` o `$$...$$` (también
@@ -202,7 +209,8 @@ Variables de entorno (ver `.env.example`; nunca en git): `DATABASE_URL`,
 `SECRET_KEY` (la misma del portal y las demás apps de lab.amat.mx),
 `SESSION_COOKIE_DOMAIN=.lab.amat.mx`, `SESSION_COOKIE_SECURE=true`,
 `ADMIN_EMAIL`, `ASESOR_IA_API_KEY` / `ASESOR_IA_MODELO` / `ASESOR_IA_URL` (opcionales,
-asesor IA; sin ellas queda «en preparación»), `INTERNAL_DELETE_TOKEN`
+asesor IA; sin ellas queda «en preparación»), `RESEND_API_KEY` (opcional,
+correo de materia habilitada; sin ella no se envía), `INTERNAL_DELETE_TOKEN`
 (el mismo del portal, para
 `/internal/cuenta/*`), `PORT` (opcional, default 5000 en local).
 

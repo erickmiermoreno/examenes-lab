@@ -75,6 +75,14 @@ Reglas de negocio:
 - Todo cambio del admin (materias, catálogos, preguntas, aprobación,
   importación, acceso a materias, reportes, administradores) queda en
   la auditoría `movimientos`.
+- Correo de materia habilitada (2026-12-16): al habilitar a mano una
+  materia a un alumno que no tenía acceso efectivo se le manda una
+  sola vez «Ya puedes practicar [materia] en Campus AMAT» vía Resend
+  (avisos@envios.amat.mx, respuestas a info@amat.mx, WhatsApp AMAT en
+  la ayuda); sin RESEND_API_KEY no se envía nada y la habilitación
+  sigue igual. Exam P abierta por default en lanzamiento no genera
+  correo retroactivo: guardar sin cambios no crea habilitación manual
+  y las filas ya existentes quedaron marcadas como avisadas.
 - Roles: Erick (ADMIN_EMAIL) es el dueño, único que puede agregar o
   quitar administradores. El dueño entra como administrador efectivo
   aunque su is_admin local sea False.
@@ -87,6 +95,7 @@ Pila: Python + Flask + SQLAlchemy.
   Guardia de acceso por app: apps["examenes"].
 """
 import csv
+import html
 import io
 import json
 import urllib.error
@@ -108,6 +117,7 @@ from flask import (
 from sqlalchemy import (
     Boolean, Column, DateTime, Float, ForeignKey, Integer, LargeBinary,
     String, Text, UniqueConstraint, case, create_engine, func,
+    inspect as sa_inspect, text,
 )
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 from markupsafe import Markup, escape
@@ -326,6 +336,10 @@ class UserMateria(Base):
     # respeta aunque la materia esté abierta por default, p. ej.
     # Exam P en lanzamiento). Sin fila = sin decisión manual.
     acceso = Column(Boolean, default=True, nullable=False)
+    # Correo «Ya puedes practicar» enviado (una sola vez por
+    # alumno/materia). NULL = aún no se manda; las filas anteriores a
+    # esta columna se marcan en la migración para no avisar retroactivo.
+    acceso_email_sent_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -737,6 +751,34 @@ class Movimiento(Base):
 
 
 Base.metadata.create_all(engine)
+
+
+def _migrate():
+    """Columnas agregadas después del lanzamiento (create_all no altera
+    tablas existentes). Idempotente y a prueba de la carrera entre los
+    2 workers de gunicorn."""
+    insp = sa_inspect(engine)
+    if "user_materias" not in insp.get_table_names():
+        return
+    cols = {c["name"] for c in insp.get_columns("user_materias")}
+    if "acceso_email_sent_at" not in cols:
+        # Solo al crear la columna: las habilitaciones ya existentes
+        # quedan marcadas como avisadas para no mandar correo
+        # retroactivo (incluido Exam P del lanzamiento). Si el otro
+        # worker ganó la carrera, su migración ya hizo esto.
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "ALTER TABLE user_materias ADD COLUMN "
+                    "acceso_email_sent_at TIMESTAMP WITH TIME ZONE"))
+                conn.execute(text(
+                    "UPDATE user_materias SET acceso_email_sent_at = "
+                    "created_at WHERE acceso_email_sent_at IS NULL"))
+        except Exception:
+            pass
+
+
+_migrate()
 # ------------------------------------------------- teléfonos con código de país
 # Bloque canónico: se copia idéntico en las demás apps del laboratorio.
 # El teléfono se guarda en E.164 en la misma columna de siempre
@@ -1120,6 +1162,92 @@ def materias_efectivas_ids(s, user, materias):
     if user.is_admin_effective:
         return user_materia_ids(s, user.id)
     return {m.id for m in materias if can_access_materia(s, user, m)}
+
+
+# ---------------------------------------------------------------- correo de materia habilitada (Resend)
+WHATSAPP_AMAT = "55 5544 0751"
+
+
+def _enviar_resend(to_email, subject, html_body, text_body):
+    """Envía vía Resend. True/False, nunca lanza ni registra la clave.
+    Sin RESEND_API_KEY no envía (fail-safe: la habilitación sigue igual)."""
+    api_key = os.environ.get("RESEND_API_KEY")
+    if not api_key or not to_email:
+        return False
+    payload = {
+        "from": os.environ.get(
+            "RESEND_FROM", "Campus AMAT <avisos@envios.amat.mx>"),
+        "to": [to_email],
+        "reply_to": "info@amat.mx",
+        "subject": subject,
+        "html": html_body,
+        "text": text_body,
+    }
+    req = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": f"Bearer {api_key}",
+                 "Content-Type": "application/json",
+                 "User-Agent": "CampusAMAT/1.0 (+https://lab.amat.mx)"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return 200 <= resp.status < 300
+    except Exception:
+        return False
+
+
+def enviar_correo_materia_habilitada(s, user, materia, row_id):
+    """Correo «Ya puedes practicar [materia]» una sola vez por
+    alumno/materia. Reclama la fila atómicamente
+    (acceso_email_sent_at) antes de enviar; si Resend falla o no hay
+    clave, libera el reclamo para reintentar en una próxima
+    habilitación. Datos de prueba y administradores no reciben correo.
+    True si Resend aceptó."""
+    if (not getattr(user, "email", None) or user.is_test_data
+            or user.is_admin_effective):
+        return False
+    claimed = (s.query(UserMateria)
+               .filter(UserMateria.id == row_id,
+                       UserMateria.acceso_email_sent_at.is_(None))
+               .update({"acceso_email_sent_at": utcnow()},
+                       synchronize_session=False))
+    s.commit()
+    if not claimed:
+        return False
+    nombre = (user.name or "").strip().split(" ")[0] if user.name else ""
+    base = os.environ.get(
+        "EXAMENES_BASE_URL", "https://examenes.lab.amat.mx").rstrip("/")
+    link = f"{base}/materia/{materia.id}"
+    ayuda_html = ("<p>Si necesitas ayuda, responde a este correo y te "
+                  "atendemos desde info@amat.mx, o escríbenos por "
+                  f"WhatsApp al {WHATSAPP_AMAT}.</p>")
+    ayuda_texto = ("Si necesitas ayuda, responde a este correo "
+                   "(info@amat.mx) o escríbenos por WhatsApp al "
+                   f"{WHATSAPP_AMAT}.")
+    ok = _enviar_resend(
+        user.email, f"Ya puedes practicar {materia.nombre} en Campus AMAT",
+        (f"<p>Hola {html.escape(nombre)},</p>"
+         f"<p>¡Buenas noticias! Ya quedó habilitada tu práctica de "
+         f"{html.escape(materia.nombre)} en Campus AMAT.</p>"
+         f'<p>Puedes entrar desde aquí: '
+         f'<a href="{link}">Entrar a Prácticas</a></p>'
+         + ayuda_html +
+         "<p>¡A practicar!<br>Campus AMAT</p>"),
+        (f"Hola {nombre},\n\n¡Buenas noticias! Ya quedó habilitada tu "
+         f"práctica de {materia.nombre} en Campus AMAT.\n\n"
+         f"Puedes entrar desde aquí:\n{link}\n\n"
+         + ayuda_texto +
+         "\n\n¡A practicar!\nCampus AMAT"))
+    if not ok:
+        (s.query(UserMateria)
+         .filter(UserMateria.id == row_id)
+         .update({"acceso_email_sent_at": None},
+                 synchronize_session=False))
+        s.commit()
+    return ok
+
 
 def default_materia(s):
     """Materia por defecto para las rutas viejas de compatibilidad:
@@ -3566,15 +3694,18 @@ def admin_alumno_detail(user_id):
                      if m.id in chosen and m.id not in current]
             removed = [m for m in materias
                        if m.id in current and m.id not in chosen]
+            added_rows = []
             for materia in added:
                 row = s.query(UserMateria).filter(
                     UserMateria.user_id == user.id,
                     UserMateria.materia_id == materia.id).first()
                 if row is None:
-                    s.add(UserMateria(user_id=user.id,
-                                      materia_id=materia.id, acceso=True))
+                    row = UserMateria(user_id=user.id,
+                                      materia_id=materia.id, acceso=True)
+                    s.add(row)
                 else:
                     row.acceso = True
+                added_rows.append((row, materia))
             # Apagar a mano deja fila acceso=False: se respeta aunque
             # la materia esté abierta por default (Exam P lanzamiento).
             for materia in removed:
@@ -3596,7 +3727,20 @@ def admin_alumno_detail(user_id):
                                + ", ".join(m.nombre for m in removed) + ";")
                 log_movimiento(s, admin_user(s), "acceso_materias", detail)
             s.commit()
-            flash(f"Materias de {user.name} actualizadas.", "ok")
+            # Correo «Ya puedes practicar» solo por habilitaciones
+            # nuevas (added va contra acceso efectivo: Exam P por
+            # default en lanzamiento no genera correo retroactivo, y
+            # guardar sin cambios tampoco). Una vez por alumno/materia.
+            enviados = []
+            for row, materia in added_rows:
+                if enviar_correo_materia_habilitada(s, user, materia,
+                                                    row.id):
+                    enviados.append(materia.nombre)
+            mensaje = f"Materias de {user.name} actualizadas."
+            if enviados:
+                mensaje += (" Se le envió el correo de acceso a "
+                            + ", ".join(enviados) + ".")
+            flash(mensaje, "ok")
             return redirect(url_for("admin_alumno_detail", user_id=user.id))
         attempts = (s.query(Attempt).filter(Attempt.user_id == user.id)
                     .order_by(Attempt.started_at.desc(), Attempt.id.desc())
