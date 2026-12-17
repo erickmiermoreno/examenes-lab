@@ -82,7 +82,7 @@ img.qimg{max-width:100%;height:auto;border:1px solid #E5E5E8;border-radius:9px;m
 </header>
 {% with msgs=get_flashed_messages(with_categories=true) %}{% for cat,msg in msgs %}<div class="flash {{cat}}">{{msg}}</div>{% endfor %}{% endwith %}
 {% block content %}{% endblock %}
-<p style="color:#5C5C60;font-size:.85em">Campus AMAT · lab.amat.mx · Simuladores y práctica de exámenes.</p>
+<p style="color:#5C5C60;font-size:.85em">Campus AMAT · lab.amat.mx · Simuladores y práctica de exámenes.<br>{% include "_redes_sociales.html" %}</p>
 <script>
 // KaTeX: renderiza $...$, $$...$$, \(...\) y \[...\] sobre el texto ya
 // escapado por Jinja. Nunca se inyecta HTML del contenido de preguntas.

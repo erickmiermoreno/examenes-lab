@@ -98,3 +98,8 @@ def test_dashboard_logo_y_bienvenida():
     assert_bienvenida(html)
     assert html.count("Prácticas gratuitas hasta el 31 de enero "
                       "de 2027") <= 1
+
+def test_pie_trae_redes_sociales_amat():
+    html = fresh_client().get("/").get_data(as_text=True)
+    assert "https://www.facebook.com/AMAT.Mexico" in html
+    assert "https://www.instagram.com/amat.actuary" in html

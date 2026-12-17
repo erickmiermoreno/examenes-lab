@@ -1649,7 +1649,7 @@ def test_tablas_pdf_boton_solo_con_pdf_y_acceso():
     assert 'class="tablas-frame"' in html
     assert 'id="tablas-paginas"' in html
     assert "pdf.js/3.11.174/pdf.min.js" in html
-    assert 'target="_blank"' not in html
+    assert 'tablas.pdf" target="_blank"' not in html  # visor sin pestaña nueva; redes del pie sí
     # posición: después de «Marcar para revisar» y antes de la
     # navegación (Anterior/Siguiente/Resumen/Finalizar)
     assert html.index("Marcar para revisar") < html.index(
@@ -1657,7 +1657,7 @@ def test_tablas_pdf_boton_solo_con_pdf_y_acceso():
     # también en el resumen, incrustado
     html = c.get(f"/intento/{aid}/resumen").data.decode()
     assert 'id="tablas-visor"' in html
-    assert 'target="_blank"' not in html
+    assert 'tablas.pdf" target="_blank"' not in html
     r = c.get(f"/materia/{ids['materia']}/tablas.pdf")
     assert r.status_code == 200
     assert r.mimetype == "application/pdf"
