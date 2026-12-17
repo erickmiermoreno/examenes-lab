@@ -73,6 +73,18 @@ img.qimg{max-width:100%;height:auto;border:1px solid #E5E5E8;border-radius:9px;m
 .tablas-visor-wrap{margin:12px 0}.tablas-frame{width:100%;height:min(70vh,720px);min-height:380px;border:1px solid #E5E5E8;border-radius:9px;margin-top:10px;background:#fff}.tablas-pagina{display:block;width:100%;height:auto;border:1px solid #E5E5E8;border-radius:9px;margin-top:10px;background:#fff}@media(max-width:640px){.tablas-frame{height:60vh;min-height:320px}}
 @media(max-width:640px){.cards{grid-template-columns:1fr}}
 @media(max-width:640px){.grid{grid-template-columns:1fr}}
+
+/* Listas largas Campus AMAT: caja compacta con scroll vertical. */
+.lista-scroll{max-height:min(58vh,520px);overflow:auto;overscroll-behavior:contain;border:1px solid #E5E5E8;border-radius:10px;background:#FFFFFF;scrollbar-gutter:stable}
+.lista-scroll:focus-visible{outline:2px solid #F45355;outline-offset:2px}
+.lista-scroll>table{margin:0;width:100%}
+.lista-scroll thead th,.lista-scroll>table>tbody>tr:first-child>th,.lista-scroll>table>tr:first-child>th{position:sticky;top:0;z-index:2;background:#FFFFFF;box-shadow:0 1px 0 #E5E5E8}
+.correos-lista.lista-scroll{padding:.35rem}
+.lista-scroll>section.note:first-child,.lista-scroll>.card:first-child{margin-top:0}
+.buscador-lista{display:block;width:100%;margin:.45rem 0 .35rem;padding:.6rem .7rem;border:1px solid #E5E5E8;border-radius:8px;font:inherit;background:#FFFFFF;color:#1A1A1A}
+.buscador-lista:focus{outline:2px solid #F45355;outline-offset:1px;border-color:#F45355}
+.buscador-lista-ayuda{display:block;color:#5C5C60;font-size:.85rem;font-weight:400;margin:0 0 .35rem}
+@media(max-width:640px){.lista-scroll{max-height:62vh}.buscador-lista{font-size:16px}}
 </style></head><body>
 <header class="site-header">
 <a class="brand" href="/">{% include "_logo_amat.html" %}<span class="brand-app">Prácticas de exámenes</span></a>
@@ -99,5 +111,97 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 });
+</script>
+
+<script>
+/* Campus AMAT: listas largas en caja con scroll y buscador de alumnos. */
+(function(){
+  function normalizar(s){return (s||'').toString().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();}
+  function caja(el){
+    if(el.closest('.lista-scroll')) return el.closest('.lista-scroll');
+    var p=el.parentElement;
+    if(p && (p.classList.contains('tabla-scroll')||p.classList.contains('correos-lista'))){
+      p.classList.add('lista-scroll'); p.setAttribute('tabindex','0'); p.setAttribute('aria-label','Lista desplazable'); return p;
+    }
+    var div=document.createElement('div'); div.className='lista-scroll'; div.setAttribute('tabindex','0'); div.setAttribute('aria-label','Lista desplazable');
+    el.parentNode.insertBefore(div,el); div.appendChild(el); return div;
+  }
+  document.querySelectorAll('table').forEach(function(tabla){
+    if(tabla.closest('.richtext,.option,.no-lista-scroll')) return;
+    if(tabla.rows.length>9) caja(tabla);
+    var encabezado=normalizar(tabla.rows.length?tabla.rows[0].textContent:'');
+    var filas=Array.prototype.slice.call(tabla.rows,1).filter(function(r){return r.querySelector('td');});
+    if(filas.length>8 && /(alumno|usuario|correo|destinatario)/.test(encabezado) && !tabla.dataset.buscadorTabla){
+      tabla.dataset.buscadorTabla='1';
+      var input=document.createElement('input'); input.type='search'; input.className='buscador-lista';
+      input.placeholder='Buscar por nombre, correo o clave…'; input.setAttribute('aria-label','Buscar en esta lista por nombre, correo o clave');
+      var ayuda=document.createElement('span'); ayuda.className='buscador-lista-ayuda'; ayuda.setAttribute('aria-live','polite');
+      var destino=tabla.closest('.lista-scroll')||tabla;
+      destino.parentNode.insertBefore(input,destino); destino.parentNode.insertBefore(ayuda,destino);
+      input.addEventListener('input',function(){
+        var q=normalizar(input.value), visibles=0;
+        filas.forEach(function(r){var ok=!q||normalizar(r.textContent).indexOf(q)>=0; r.style.display=ok?'':'none'; if(ok)visibles++;});
+        ayuda.textContent=q?(visibles+' resultado(s)'):'';
+      });
+    }
+  });
+  document.querySelectorAll('ul,ol,.correos-lista').forEach(function(lista){
+    if(lista.closest('nav,.richtext')) return;
+    if(lista.children.length>8){lista.classList.add('lista-scroll');lista.setAttribute('tabindex','0');lista.setAttribute('aria-label','Lista desplazable');}
+  });
+  ['section.note','.card[id^="alumno-"]'].forEach(function(selector){
+    var grupos=[];
+    document.querySelectorAll(selector).forEach(function(el){
+      var ultimo=grupos[grupos.length-1];
+      if(ultimo && ultimo[ultimo.length-1].nextElementSibling===el) ultimo.push(el); else grupos.push([el]);
+    });
+    grupos.forEach(function(grupo){
+      if(grupo.length<=8) return;
+      var div=document.createElement('div'); div.className='lista-scroll'; div.setAttribute('tabindex','0'); div.setAttribute('aria-label','Lista desplazable');
+      grupo[0].parentNode.insertBefore(div,grupo[0]); grupo.forEach(function(el){div.appendChild(el);});
+    });
+  });
+  document.querySelectorAll('select[name="user_id"],select[name="alumno"],select[data-buscador-alumno]').forEach(function(select){
+    if(select.dataset.buscadorAlumnoListo || select.options.length<4) return;
+    select.dataset.buscadorAlumnoListo='1';
+    var input=document.createElement('input'); input.type='search'; input.className='buscador-lista';
+    input.placeholder='Buscar alumno por nombre, correo o clave…';
+    input.setAttribute('aria-label','Buscar alumno por nombre, correo o clave');
+    var ayuda=document.createElement('span'); ayuda.className='buscador-lista-ayuda'; ayuda.setAttribute('aria-live','polite');
+    select.parentNode.insertBefore(input,select); select.parentNode.insertBefore(ayuda,select);
+    input.addEventListener('input',function(){
+      var q=normalizar(input.value), visibles=0;
+      Array.prototype.forEach.call(select.options,function(op){
+        var ok=!q||!op.value||op['sel'+'ected']||normalizar(op.textContent+' '+op.value).indexOf(q)>=0;
+        op.hidden=!ok; op.disabled=!ok && !op['sel'+'ected'];
+        if(ok&&op.value) visibles++;
+      });
+      ayuda.textContent=q?(visibles+' alumno(s) coinciden; abre la lista para elegir'):'';
+    });
+  });
+  document.querySelectorAll('input[name="user_ids"]').forEach(function(cb,i){
+    if(i!==0) return;
+    var form=cb.closest('form'); if(!form) return;
+    var etiquetas=Array.prototype.slice.call(form.querySelectorAll('label')).filter(function(l){return l.querySelector('input[name="user_ids"]');});
+    if(etiquetas.length<4) return;
+    var input=document.createElement('input'); input.type='search'; input.className='buscador-lista';
+    input.placeholder='Buscar alumno por nombre, correo o clave…'; input.setAttribute('aria-label','Buscar alumno por nombre, correo o clave');
+    var ayuda=document.createElement('span'); ayuda.className='buscador-lista-ayuda'; ayuda.setAttribute('aria-live','polite');
+    form.insertBefore(input,etiquetas[0]); form.insertBefore(ayuda,etiquetas[0]);
+    if(etiquetas.length>8){
+      var div=document.createElement('div'); div.className='lista-scroll'; div.setAttribute('tabindex','0'); div.setAttribute('aria-label','Lista desplazable de alumnos');
+      form.insertBefore(div,etiquetas[0]); etiquetas.forEach(function(l){div.appendChild(l);});
+    }
+    input.addEventListener('input',function(){
+      var q=normalizar(input.value), visibles=0;
+      etiquetas.forEach(function(l){
+        var marcada=l.querySelector('input').checked;
+        var ok=!q||marcada||normalizar(l.textContent).indexOf(q)>=0;
+        l.style.display=ok?'':'none'; if(ok)visibles++;
+      });
+      ayuda.textContent=q?(visibles+' alumno(s) coinciden'):'';
+    });
+  });
+})();
 </script>
 </body></html>
