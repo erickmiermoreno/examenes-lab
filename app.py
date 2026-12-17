@@ -777,7 +777,8 @@ def _migrate():
                         "aviso_email_sent_at = created_at "
                         "WHERE aviso_email_sent_at IS NULL"))
             except Exception:
-                pass
+                app.logger.exception(
+                    "No se pudo migrar question_reports.aviso_email_sent_at")
     if "user_materias" not in tablas:
         return
     cols = {c["name"] for c in insp.get_columns("user_materias")}
@@ -795,7 +796,8 @@ def _migrate():
                     "UPDATE user_materias SET acceso_email_sent_at = "
                     "created_at WHERE acceso_email_sent_at IS NULL"))
         except Exception:
-            pass
+            app.logger.exception(
+                "No se pudo migrar user_materias.acceso_email_sent_at")
 
 
 _migrate()
